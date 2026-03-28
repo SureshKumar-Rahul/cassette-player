@@ -94,6 +94,7 @@ uv run main.py --model mistral
 
 ## ✨ Key Features Implemented
 
-- **Multi-Format Parsing:** Full support for extracting text from `.pdf`, `.md`, and `.txt` files with intelligent, markdown-aware chunking.
-- **Local Synthesis:** Seamless integration with Ollama for 100% air-gapped, offline RAG generation.
-- **True Upserts:** Edit your documents and re-run. The system automatically detects changes and overwrites specific chunks natively via ChromaDB without duplicating data.
+- **Intelligent Parsing & Chunking:** Uses `pymupdf4llm` to extract complex PDFs (tables, columns) into structured Markdown. LangChain's `MarkdownTextSplitter` respects headers and tables, ensuring structural meaning isn't destroyed during embedding.
+- **True Sync & Upserts:** Edit or delete your documents and re-run. The system automatically detects missing files on your hard drive and prunes their ghost chunks from ChromaDB. Modified files are explicitly overwritten without duplicating data.
+- **Conversational Memory:** Cassette AI maintains a sliding window of your chat history. You can ask follow-up questions and the AI will remember the context.
+- **Smart Offline Fallback:** Seamless integration with Ollama for 100% air-gapped, offline RAG generation. If Ollama isn't running, the system gracefully falls back to the Gemini API instead of crashing.
