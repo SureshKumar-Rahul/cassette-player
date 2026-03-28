@@ -117,7 +117,8 @@ class CassetteRecorder:
         client = chromadb.PersistentClient(path=str(storage_dir))
         collection = client.get_or_create_collection(name=self.collection_name)
 
-        extensions = [".txt", ".md", ".pdf"]
+        from engine.config import config
+        extensions = config.get("ingestion", "extensions", [".txt", ".md", ".pdf"])
         files_processed = 0
         total_chunks = 0
         pruned_files = 0
@@ -199,5 +200,7 @@ class CassetteRecorder:
 
         if files_processed == 0 and pruned_files == 0 and not failed_files:
             logger.info("No documents found to index or prune. Tape is perfectly synced.")
+        else:
+            logger.info(f"Tape '{tape_name}' synced successfully! (Upserted {files_processed} files, Pruned {pruned_files} files).")une. Tape is perfectly synced.")
         else:
             logger.info(f"Tape '{tape_name}' synced successfully! (Upserted {files_processed} files, Pruned {pruned_files} files).")

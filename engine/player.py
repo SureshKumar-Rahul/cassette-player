@@ -13,16 +13,18 @@ class CassettePlayer:
     Handles playback (retrieval) using the Unified Omni-Collection.
     Features Omni-Search and Optional Intelligent Re-Ranking.
     """
-    def __init__(self, use_reranker: bool = True, reranker_model: str = 'cross-encoder/ms-marco-MiniLM-L-6-v2'):
+    def __init__(self, use_reranker: bool = True, reranker_model: str = None):
+        from engine.config import config
         self.collection = None
         self.loaded_cassette: str | None = None
         self.storage_dir: Path | None = None
         self.use_reranker = use_reranker
-        self.collection_name = "cassette_master"
+        self.collection_name = config.get("storage", "collection_name", "cassette_master")
         
         self.reranker = None
         if self.use_reranker:
-            self._initialize_reranker(reranker_model)
+            model = reranker_model or config.get("retrieval", "reranker_model", "cross-encoder/ms-marco-MiniLM-L-6-v2")
+            self._initialize_reranker(model)
 
     def _initialize_reranker(self, model_name: str):
         """Initializes the Cross-Encoder and warns if running on a slow CPU."""

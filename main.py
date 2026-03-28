@@ -122,6 +122,7 @@ def handle_inspect_tape(tape_name: str, cassette_dir: Path):
         logger.error(f"Error inspecting tape: {e}")
 
 def main():
+    from engine.config import config
     parser = argparse.ArgumentParser(description="📼 Cassette AI: Modular Local RAG System (V3 Omni-Engine)")
     parser.add_argument("--record", action="store_true", help="Record a new cassette from the data directory")
     parser.add_argument("--play", action="store_true", help="Play (chat with) an existing cassette")
@@ -131,17 +132,18 @@ def main():
     # Advanced Retrieval
     parser.add_argument("--omni", action="store_true", help="Omni-Search: Search across ALL tapes simultaneously")
     parser.add_argument("--fast", action="store_true", help="Disable Neural Re-Ranker for instant retrieval on CPU")
-    parser.add_argument("--top-k", type=int, default=5, help="Number of context chunks to retrieve and send to the LLM")
-    parser.add_argument("--max-tokens", type=int, default=8192, help="Maximum prompt token window (default 8192)")
-    parser.add_argument("--chunk-size", type=int, default=1000, help="Chunk size for document parsing")
-    parser.add_argument("--chunk-overlap", type=int, default=100, help="Chunk overlap for document parsing")
+    parser.add_argument("--top-k", type=int, default=config.get("retrieval", "top_k", 5), help="Number of context chunks to retrieve and send to the LLM")
+    parser.add_argument("--max-tokens", type=int, default=config.get("synthesis", "max_tokens", 8192), help="Maximum prompt token window")
+    parser.add_argument("--chunk-size", type=int, default=config.get("ingestion", "chunk_size", 1000), help="Chunk size for document parsing")
+    parser.add_argument("--chunk-overlap", type=int, default=config.get("ingestion", "chunk_overlap", 100), help="Chunk overlap for document parsing")
 
     # Visibility commands
     parser.add_argument("--list", action="store_true", help="List all available tapes in the library")
     parser.add_argument("--inspect", action="store_true", help="Inspect a specific tape to see which files are indexed")
 
     # Universal Engine configuration arguments
-    parser.add_argument("--provider", type=str, default="ollama", help="Provider (ollama, openai, anthropic, groq, gemini) [Default: ollama]")
+    default_provider = config.get("synthesis", "provider", "ollama")
+    parser.add_argument("--provider", type=str, default=default_provider, help=f"Provider (ollama, openai, anthropic, groq, gemini) [Default: {default_provider}]")
     parser.add_argument("--model", type=str, help="Specific model to use (defaults depend on provider)")
     parser.add_argument("--api-base", type=str, help="Custom API Base URL (e.g., https://api.groq.com/openai/v1)")
     
@@ -157,7 +159,14 @@ def main():
 
     base_dir = Path.cwd()
     data_path = base_dir / args.data_dir
-    cassette_dir = base_dir / 'cassettes'
+    
+    # Custom cassette storage path via config
+    config_cassette_dir = config.get("storage", "cassette_dir", "cassettes")
+    if Path(config_cassette_dir).is_absolute():
+        cassette_dir = Path(config_cassette_dir)
+    else:
+        cassette_dir = base_dir / config_cassette_dir
+        
     tape_name = args.tape
 
     if args.list:
@@ -174,16 +183,7 @@ def main():
     
     model_name = args.model
     if not model_name:
-        if provider == "ollama":
-            model_name = "llama3"
-        elif provider == "gemini":
-            model_name = "gemini-2.5-flash"
-        elif provider == "groq":
-            model_name = "llama3-8b-8192"
-        elif provider == "anthropic":
-            model_name = "claude-3-haiku-20240307"
-        else:
-            model_name = "gpt-4o-mini"
+        model_name = config.get("models", provider, "gpt-4o-mini")
     
     api_base = args.api_base
     if not api_base:
