@@ -1,41 +1,48 @@
 import os
 import sys
 import argparse
-import chromadb
+import logging
 from pathlib import Path
 from collections import Counter
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.markdown import Markdown
 from rich.prompt import Prompt
 from rich.table import Table
-
-from engine.recoder import CassetteRecorder
-from engine.player import CassettePlayer
-from engine.synthesizer import CassetteSynthesizer
+from rich.logging import RichHandler
 
 console = Console()
 
+def setup_logging(verbose: bool):
+    level = logging.DEBUG if verbose else logging.INFO
+    logging.basicConfig(
+        level=level,
+        format="%(message)s",
+        datefmt="[%X]",
+        handlers=[RichHandler(console=console, show_path=False)]
+    )
+
 def handle_list_tapes(cassette_dir: Path):
-    """Lists all available tapes inside the Unified Omni-Collection."""
+    import chromadb
+    logger = logging.getLogger("CassetteAI")
     if not cassette_dir.exists():
-        console.print("[bold yellow]No cassettes directory found. Tape library is empty.[/bold yellow]")
+        logger.warning("No cassettes directory found. Tape library is empty.")
         return
         
     try:
-        # Disable telemetry explicitly before ChromaDB boots
         os.environ["ANONYMIZED_TELEMETRY"] = "False"
         client = chromadb.PersistentClient(path=str(cassette_dir))
         
         try:
             collection = client.get_collection("cassette_master")
         except Exception:
-            console.print("[bold yellow]Tape library is empty.[/bold yellow]")
+            logger.warning("Tape library is empty.")
             return
 
         data = collection.get(include=["metadatas"])
         if not data or not data.get("metadatas"):
-            console.print("[bold yellow]Tape library is empty.[/bold yellow]")
+            logger.warning("Tape library is empty.")
             return
             
         tape_counts = Counter()
@@ -44,7 +51,7 @@ def handle_list_tapes(cassette_dir: Path):
                 tape_counts[meta["tape"]] += 1
                 
         if not tape_counts:
-            console.print("[bold yellow]No valid tapes found in library.[/bold yellow]")
+            logger.warning("No valid tapes found in library.")
             return
 
         table = Table(title="📼 Available Tapes in Omni-Library")
@@ -56,12 +63,13 @@ def handle_list_tapes(cassette_dir: Path):
             
         console.print(table)
     except Exception as e:
-        console.print(f"[bold red]Error reading tape library: {e}[/bold red]")
+        logger.error(f"Error reading tape library: {e}")
 
 def handle_inspect_tape(tape_name: str, cassette_dir: Path):
-    """Inspects a specific tape to show which files are indexed inside it."""
+    import chromadb
+    logger = logging.getLogger("CassetteAI")
     if not cassette_dir.exists():
-        console.print("[bold red]Cassette directory not found.[/bold red]")
+        logger.error("Cassette directory not found.")
         return
 
     try:
@@ -78,7 +86,7 @@ def handle_inspect_tape(tape_name: str, cassette_dir: Path):
                     sources.add(meta["source"])
         
         if not sources:
-            console.print(f"[bold yellow]Tape '{tape_name}' is empty or does not exist.[/bold yellow]")
+            logger.warning(f"Tape '{tape_name}' is empty or does not exist.")
             return
 
         table = Table(title=f"📄 Indexed Files in '{tape_name}'")
@@ -91,10 +99,9 @@ def handle_inspect_tape(tape_name: str, cassette_dir: Path):
         console.print(f"[dim]Total Chunks in Tape: {len(data['metadatas'])}[/dim]")
         
     except ValueError:
-        console.print(f"[bold red]Omni-Collection does not exist yet.[/bold red]")
+        logger.error("Omni-Collection does not exist yet.")
     except Exception as e:
-        console.print(f"[bold red]Error inspecting tape: {e}[/bold red]")
-
+        logger.error(f"Error inspecting tape: {e}")
 
 def main():
     parser = argparse.ArgumentParser(description="📼 Cassette AI: Modular Local RAG System (V3 Omni-Engine)")
@@ -119,9 +126,14 @@ def main():
     parser.add_argument("--model", type=str, help="Specific model to use (defaults depend on provider)")
     parser.add_argument("--api-base", type=str, help="Custom API Base URL (e.g., https://api.groq.com/openai/v1)")
     
+    # Observability
+    parser.add_argument("--verbose", action="store_true", help="Enable verbose debug logging")
+    
     args = parser.parse_args()
 
-    # Disable ChromaDB Telemetry explicitly to guarantee privacy
+    setup_logging(args.verbose)
+    logger = logging.getLogger("CassetteAI")
+
     os.environ["ANONYMIZED_TELEMETRY"] = "False"
 
     base_dir = Path.cwd()
@@ -129,7 +141,6 @@ def main():
     cassette_dir = base_dir / 'cassettes'
     tape_name = args.tape
 
-    # Handle visibility commands first
     if args.list:
         handle_list_tapes(cassette_dir)
         return
@@ -142,7 +153,6 @@ def main():
 
     provider = args.provider.lower()
     
-    # Set default models if none is provided
     model_name = args.model
     if not model_name:
         if provider == "ollama":
@@ -156,7 +166,6 @@ def main():
         else:
             model_name = "gpt-4o-mini"
     
-    # Set default API bases if none is provided
     api_base = args.api_base
     if not api_base:
         if provider == "ollama":
@@ -165,84 +174,78 @@ def main():
             api_base = "https://api.groq.com/openai/v1"
         elif provider == "gemini":
             api_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
-        # OpenAI and Anthropic SDKs will use their default base URLs natively
 
-    # Legacy auto-behavior
     is_auto_mode = not args.record and not args.play and not args.list and not args.inspect
     if is_auto_mode:
         args.record = True
         args.play = True
 
-    # 1. Recording Phase (Ingestion)
     if args.record:
+        # Lazy load engine modules
+        from engine.recoder import CassetteRecorder
         with console.status(f"[bold yellow]Checking documents for tape: '{tape_name}'...[/bold yellow]", spinner="dots"):
-            recorder = CassetteRecorder()
+            recorder = CassetteRecorder(chunk_size=args.chunk_size, chunk_overlap=args.chunk_overlap)
             try:
                 recorder.record_directory(tape_name, data_path, cassette_dir)
-                console.print(f"[bold green]✔ Recording complete![/bold green] Tape '{tape_name}' is ready.")
+                logger.info(f"Recording complete! Tape '{tape_name}' is ready.")
             except Exception as e:
-                console.print(f"[bold red]✘ Recording failed: {e}[/bold red]")
+                logger.error(f"Recording failed: {e}")
                 if not is_auto_mode:
                     return
 
-    # 2. Playback Phase (Retrieval & Synthesis)
     if args.play:
-        player = CassettePlayer()
+        from engine.player import CassettePlayer
+        from engine.synthesizer import CassetteSynthesizer
+        with console.status("[bold blue]Initializing Playback Engine (loading Re-Ranker)...[/bold blue]", spinner="dots"):
+            player = CassettePlayer()
         try:
             player.insert_cassette(tape_name, cassette_dir)
             
             if args.omni:
-                console.print(f"[bold magenta]🌍 Omni-Search Enabled![/bold magenta] Searching across ALL tapes.")
+                logger.info("🌍 Omni-Search Enabled! Searching across ALL tapes.")
             else:
-                console.print(f"[bold green]✔ Loaded '{tape_name}' into Player.[/bold green]")
+                logger.info(f"✔ Loaded '{tape_name}' into Player.")
         except Exception as e:
-            console.print(Panel(f"[bold red]Failed to load unified database:[/bold red] {e}\n\nHint: Try running with [bold]--record[/bold] to create it first.", border_style="red"))
+            logger.error(f"Failed to load unified database: {e}\nHint: Try running with --record to create it first.")
             return
         
-        # Initialize the synthesizer with the chosen provider
         with console.status(f"[bold blue]Warming up {provider.capitalize()} engine...[/bold blue]"):
             synthesizer = CassetteSynthesizer(provider=provider, model_name=model_name, api_base=api_base)
 
         chat_history = []
 
-        # User loop
         console.print(f"\n[bold cyan]Chat session started via {provider.capitalize()} ({model_name}). Type 'exit' to quit.[/bold cyan]")
         while True:
             target_str = "[magenta]Omni-Search[/magenta]" if args.omni else f"[yellow]{tape_name}[/yellow]"
             query = Prompt.ask(f"\n[bold magenta]Ask Cassette AI[/bold magenta] (Tape: {target_str})")
             if query.lower() in ('exit', 'quit'):
-                console.print("[dim]Ejecting tape. Goodbye![/dim]")
+                logger.info("Ejecting tape. Goodbye!")
                 break
 
             try:
-                # Step 1: Conversational Query Rewriting
                 search_query = query
                 if chat_history:
                     with console.status(f"[bold blue]Rewriting query for context...[/bold blue]", spinner="aesthetic"):
                         search_query = synthesizer.rewrite_query(query, chat_history)
                         if search_query != query:
-                            console.print(f"[dim]Search Query: {search_query}[/dim]")
+                            logger.debug(f"Search Query Rewritten: {search_query}")
 
-                # Step 2: Retrieval (Now includes Omni-Search and Re-Ranking)
                 results = player.play(search_query, top_k=args.top_k, omni=args.omni)
                 
-                # Step 3: Generation (With conversational memory and dynamic token limits)
                 with console.status(f"[bold blue]Synthesizing answer...[/bold blue]", spinner="aesthetic"):
                     answer = synthesizer.generate_answer(query, results, chat_history, max_tokens=args.max_tokens)
                 
-                # Render the answer as beautiful Markdown
                 console.print(Panel(Markdown(answer), title="[bold green]Cassette AI Response[/bold green]", border_style="green", expand=False))
                 
-                # Step 3: Update Conversational Memory
                 chat_history.append({"role": "user", "content": query})
                 chat_history.append({"role": "assistant", "content": answer})
                 
             except Exception as e:
-                console.print(f"[bold red]✘ Operation failed: {e}[/bold red]")
+                logger.error(f"Operation failed: {e}")
 
 if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:
-        console.print("\n[dim]Ejecting tape. Goodbye![/dim]")
+        print("\n[dim]Ejecting tape. Goodbye![/dim]")
         sys.exit(0)

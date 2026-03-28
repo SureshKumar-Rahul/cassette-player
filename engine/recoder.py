@@ -2,22 +2,25 @@ import os
 import re
 import json
 import hashlib
+import logging
 from pathlib import Path
 from typing import List, Dict, Any, Set
-import chromadb
-from langchain_text_splitters import MarkdownTextSplitter
-import pymupdf4llm
+from filelock import FileLock
+
+logger = logging.getLogger("CassetteAI")
 
 class CassetteRecorder:
     """
     Handles ingestion into a Unified Omni-Collection (V3 Architecture).
-    Supports Atomic State Saves, True Sync, and Markdown Parsing.
+    Supports Atomic State Saves with Concurrency Locks, True Sync, and Markdown Parsing.
     """
     def __init__(
         self, 
         chunk_size: int = 1000, 
         chunk_overlap: int = 100
     ):
+        # Lazy load heavy ML/Parsing dependencies to fix cold-start times
+        from langchain_text_splitters import MarkdownTextSplitter
         self.text_splitter = MarkdownTextSplitter(
             chunk_size=chunk_size, 
             chunk_overlap=chunk_overlap
@@ -39,6 +42,7 @@ class CassetteRecorder:
         return hasher.hexdigest()
 
     def _load_pdf(self, file_path: Path) -> List[Dict[str, Any]]:
+        import pymupdf4llm
         pages_data = []
         try:
             chunks = pymupdf4llm.to_markdown(str(file_path), page_chunks=True)
@@ -49,7 +53,7 @@ class CassetteRecorder:
                     pages_data.append({"text": text, "source": file_path.name, "page": page_num})
             return pages_data
         except Exception as e:
-            print(f"[!] Error loading PDF {file_path.name} with PyMuPDF4LLM: {e}")
+            logger.error(f"Error loading PDF {file_path.name} with PyMuPDF4LLM: {e}")
             return []
 
     def _load_text(self, file_path: Path) -> List[Dict[str, Any]]:
@@ -59,14 +63,17 @@ class CassetteRecorder:
                  return [{"text": text, "source": file_path.name, "page": 1}]
             return []
         except Exception as e:
-            print(f"[!] Error loading text file {file_path.name}: {e}")
+            logger.error(f"Error loading text file {file_path.name}: {e}")
             return []
 
     def _save_state_atomically(self, state: dict, file_path: Path):
+        lock_path = file_path.with_suffix(".lock")
         tmp_path = file_path.with_suffix(".tmp")
-        with open(tmp_path, 'w', encoding='utf-8') as f:
-            json.dump(state, f, indent=4)
-        os.replace(tmp_path, file_path)
+        
+        with FileLock(str(lock_path), timeout=10):
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                json.dump(state, f, indent=4)
+            os.replace(tmp_path, file_path)
 
     def _process_file(self, file_name: str, file_path: Path, tape_name: str) -> dict:
         """Extracts text, parses Markdown/PDF, and splits into chunks."""
@@ -91,13 +98,13 @@ class CassetteRecorder:
         return result
 
     def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path) -> None:
+        import chromadb
         if not data_path.exists():
             raise FileNotFoundError(f"Data path {data_path} does not exist.")
 
         tape_name = self._sanitize_name(tape_name)
         storage_dir.mkdir(parents=True, exist_ok=True)
         
-        # Load State File per-tape
         state_file = storage_dir / f"{tape_name}_state.json"
         state = {}
         if state_file.exists():
@@ -108,7 +115,6 @@ class CassetteRecorder:
                 pass
                 
         client = chromadb.PersistentClient(path=str(storage_dir))
-        # V3: Unified Omni-Collection
         collection = client.get_or_create_collection(name=self.collection_name)
 
         extensions = [".txt", ".md", ".pdf"]
@@ -116,34 +122,28 @@ class CassetteRecorder:
         total_chunks = 0
         pruned_files = 0
         
-        # 1. Scan Disk and Hash Files
         disk_files = {}
         for ext in extensions:
             for file_path in data_path.glob(f"*{ext}"):
                 disk_files[file_path.name] = file_path
 
-        # 2. Prune Deleted Files (True Sync)
         deleted_files = [f for f in state.keys() if f not in disk_files]
         for deleted_file in deleted_files:
-            print(f"[!] True Sync: File '{deleted_file}' deleted from disk. Pruning from unified DB...")
-            # We must filter by source AND tape to be safe
+            logger.info(f"True Sync: File '{deleted_file}' deleted from disk. Pruning from unified DB...")
             collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
             del state[deleted_file]
             pruned_files += 1
             self._save_state_atomically(state, state_file)
 
-        # 3. Queue New or Modified Files
         files_to_process = []
         for file_name, file_path in disk_files.items():
             file_hash = self._calculate_hash(file_path)
             
-            # Skip if identical
             if state.get(file_name) == file_hash:
                 continue
 
-            # If modified, purge old chunks explicitly
             if file_name in state:
-                print(f"[*] True Sync: File '{file_name}' was modified. Pruning old chunks...")
+                logger.info(f"True Sync: File '{file_name}' was modified. Pruning old chunks...")
                 collection.delete(where={"$and": [{"source": file_name}, {"tape": tape_name}]})
 
             files_to_process.append((file_name, file_path, file_hash))
@@ -151,7 +151,7 @@ class CassetteRecorder:
         import concurrent.futures
         
         if files_to_process:
-            print(f"[*] Parsing {len(files_to_process)} new/modified documents in parallel...")
+            logger.info(f"Parsing {len(files_to_process)} new/modified documents in parallel...")
             with concurrent.futures.ThreadPoolExecutor() as executor:
                 future_to_file = {
                     executor.submit(self._process_file, file_name, file_path, tape_name): (file_name, file_hash)
@@ -171,13 +171,12 @@ class CassetteRecorder:
                             files_processed += 1
                             total_chunks += len(result["ids"])
                             
-                        # 4. Save State Incrementally (Atomic Write prevents Ctrl+C corruption)
                         state[file_name] = file_hash
                         self._save_state_atomically(state, state_file)
                     except Exception as e:
-                        print(f"[!] Error processing {file_name}: {e}")
+                        logger.error(f"Error processing {file_name}: {e}")
 
         if files_processed == 0 and pruned_files == 0:
-            print("[*] No documents found to index or prune. Tape is perfectly synced.")
+            logger.info("No documents found to index or prune. Tape is perfectly synced.")
         else:
-            print(f"[+] Tape '{tape_name}' synced successfully! (Upserted {files_processed} files, Pruned {pruned_files} files).")
+            logger.info(f"Tape '{tape_name}' synced successfully! (Upserted {files_processed} files, Pruned {pruned_files} files).")
