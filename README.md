@@ -18,7 +18,7 @@ The system is split into three primary engines:
     - Reads `.txt`, `.md`, and `.pdf` files from `raw_data/` (or any custom directory).
     - Chunks text using `RecursiveCharacterTextSplitter`.
     - Generates embeddings via `sentence-transformers`.
-    - Persists FAISS indices and JSON metadata (securely sanitized).
+    - Persists FAISS indices and SQLite databases for O(1) metadata fetching.
 
 2.  **`CassettePlayer` (Retrieval):**
     - Loads saved cassettes from the `cassettes/` directory.
@@ -98,3 +98,4 @@ uv run main.py --local --model mistral
 - **Advanced Chunking:** Support for PDF parsing and markdown-aware splitting.
 - **Local Synthesis:** Optional integration with Ollama for 100% air-gapped RAG.
 - **Index Updating:** Ability to append new documents to an existing cassette.
+end new documents to an existing cassette.
