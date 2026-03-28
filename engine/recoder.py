@@ -49,11 +49,11 @@ class CassetteRecorder:
             for chunk in chunks:
                 text = chunk.get("text", "")
                 if text and text.strip():
-                    page_num = chunk.get("metadata", {}).get("page", 1)
+                    page_num = chunk.get("metadata", {}).get("page_number", 1)
                     pages_data.append({"text": text, "source": file_path.name, "page": page_num})
             return pages_data
         except Exception as e:
-            logger.error(f"Error loading PDF {file_path.name} with PyMuPDF4LLM: {e}")
+            raise RuntimeError(f"PyMuPDF4LLM parsing failed: {e}")
             return []
 
     def _load_text(self, file_path: Path) -> List[Dict[str, Any]]:
