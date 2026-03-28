@@ -18,17 +18,19 @@ The system is split into three primary engines:
 
 1.  **`CassetteRecorder` (Ingestion):** 
     - Reads `.txt`, `.md`, and `.pdf` files from `raw_data/` (or any custom directory).
-    - Chunks text intelligently using Langchain.
+    - Features **Parallel Parsing** using multi-threading for fast, multi-core ingestion.
     - **Upserts** chunks into a specific ChromaDB "tape" (Collection), automatically handling embeddings and preventing duplicates if a file is updated.
 
 2.  **`CassettePlayer` (Retrieval):**
     - Connects to the local ChromaDB storage.
     - Performs lightning-fast Approximate Nearest Neighbor (ANN) searches to retrieve relevant context and precise provenance metadata (Source File & Page Number).
+    - Uses **Cross-Encoder Re-Ranking** for maximum search precision.
 
 3.  **`CassetteSynthesizer` (Generation):**
     - Built on the official `openai` and `anthropic` SDKs for absolute security.
     - Universally supports **Ollama, OpenAI, Anthropic, Groq, and Gemini**, or any custom OpenAI-compatible server.
     - Synthesizes natural language answers with explicit citations.
+    - Uses **Conversational Query Rewriting** to intelligently answer follow-up questions.
 
 ## 🚀 Quick Start
 
@@ -38,11 +40,11 @@ Ensure you have Python 3.11+ and the [uv](https://github.com/astral-sh/uv) packa
 
 ```bash
 # Clone the repository
-git clone <your-repo-url>
+git clone https://github.com/SureshKumar-Rahul/cassette-player.git
 cd cassette-player
 
-# Sync dependencies and create the virtual environment using uv
-uv sync
+# Install globally as a CLI tool
+uv tool install .
 ```
 
 ### 2. Prepare Raw Data
@@ -51,7 +53,7 @@ Place any text files, PDFs, or Markdown files you want to index into the `raw_da
 
 ```bash
 mkdir -p raw_data
-echo "Cassette AI uses hot-swappable FAISS memory components." > raw_data/sample.txt
+echo "Cassette AI uses hot-swappable memory components." > raw_data/sample.txt
 ```
 
 ### 3. Usage
@@ -64,7 +66,7 @@ cassette
 
 **First Run Experience:**
 - By default, Cassette AI runs in **100% Air-Gapped Mode** using your local Ollama instance (default model: `llama3`). No data leaves your machine.
-- If you prefer to use Google's Gemini 2.5 Flash, run the tool with the `--cloud` flag. It will securely prompt you for your key and save it to `~/.config/cassette-ai/config` with strict `600` permissions.
+- If you prefer to use Google's Gemini, OpenAI's ChatGPT, Anthropic's Claude, or Groq, run the tool with the `--provider` flag. It will securely prompt you for your key and save it to `~/.config/cassette-ai/config` with strict `600` permissions.
 
 #### 🎛️ Advanced CLI Usage
 
@@ -86,16 +88,19 @@ cassette --play --omni                         # Search across EVERY tape simult
 cassette --play --tape science --top-k 10      # Retrieve the top 10 chunks instead of 5
 cassette --play --max-tokens 16000             # Increase the dynamic token limit for massive context
 
-# Engine Overrides
-cassette --cloud                               # Use Google Gemini (Cloud) instead of local Ollama
-cassette --model mistral                       # Specify a different local Ollama model
+# Universal Engine Selection
+cassette --provider groq --model llama3-70b-8192   # Use Groq Cloud
+cassette --provider anthropic --model claude-3-opus-20240229 # Use Anthropic
+cassette --provider gemini --model gemini-1.5-pro  # Use Google Gemini
+cassette --provider openai --api-base http://localhost:1234/v1 # Connect to a custom local server like LM Studio
 ```
 
 ## 🔐 Security & Privacy
 
-- **No Serialization Exploits:** V2 relies entirely on ChromaDB's embedded storage, completely avoiding unsafe `pickle` vulnerabilities common in other RAG implementations.
+- **100% Telemetry Free:** ChromaDB telemetry (`ANONYMIZED_TELEMETRY`) is explicitly hard-killed before booting. Cassette AI guarantees zero silent pings.
+- **No Serialization Exploits:** V3 relies entirely on ChromaDB's embedded storage, completely avoiding unsafe `pickle` vulnerabilities common in other RAG implementations.
 - **Path Sanitization:** Cassette names are strictly validated to prevent path traversal attacks.
-- **Data Privacy (Default Offline):** Cassette AI is **Privacy-First**. By default, it uses local Ollama models. Your text chunks are only sent to the Gemini API if you explicitly opt-in using the `--cloud` flag.
+- **Data Privacy (Default Offline):** Cassette AI is **Privacy-First**. By default, it uses local Ollama models. Your text chunks are only sent to an external API if you explicitly opt-in using the `--provider` flag.
 - **Permissions:** Configuration directories and secret files are created with owner-only (`700`/`600`) access.
 
 ## ✨ Key Features Implemented
@@ -104,7 +109,5 @@ cassette --model mistral                       # Specify a different local Ollam
 - **Dynamic Context Windows:** Automatically uses `tiktoken` to estimate prompt sizes and gracefully truncate old chat history or low-ranked chunks to prevent silent OOM and LLM hallucination errors.
 - **Intelligent Parsing & Chunking:** Uses `pymupdf4llm` to extract complex PDFs (tables, columns) into structured Markdown. LangChain's `MarkdownTextSplitter` respects headers and tables, ensuring structural meaning isn't destroyed during embedding.
 - **True Sync & Upserts:** Edit or delete your documents and re-run. The system automatically detects missing files on your hard drive and prunes their ghost chunks from ChromaDB. Modified files are explicitly overwritten without duplicating data.
-- **Conversational Memory:** Cassette AI maintains a sliding window of your chat history. You can ask follow-up questions and the AI will remember the context.
-- **Smart Offline Fallback:** Seamless integration with Ollama for 100% air-gapped, offline RAG generation. If Ollama isn't running, the system gracefully falls back to the Gemini API instead of crashing.
-m gracefully falls back to the Gemini API instead of crashing.
-shing.
+- **Conversational Memory:** Cassette AI maintains a sliding window of your chat history and automatically rewrites follow-up queries for accurate context retrieval.
+- **Smart Offline Fallback:** Seamless integration with Ollama for 100% air-gapped, offline RAG generation. If Ollama is unresponsive or missing the model, it cleanly warns the user instead of crashing.
