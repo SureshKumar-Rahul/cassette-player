@@ -15,7 +15,7 @@ The primary goal of Cassette AI is to provide a clean, highly optimized, and mod
 The system is split into three primary engines:
 
 1.  **`CassetteRecorder` (Ingestion):** 
-    - Reads `.txt` files from `raw_data/`.
+    - Reads `.txt`, `.md`, and `.pdf` files from `raw_data/` (or any custom directory).
     - Chunks text using `RecursiveCharacterTextSplitter`.
     - Generates embeddings via `sentence-transformers`.
     - Persists FAISS indices and JSON metadata (securely sanitized).
@@ -46,7 +46,7 @@ uv sync
 
 ### 2. Prepare Raw Data
 
-Place any text files you want to index into the `raw_data/` directory.
+Place any text files, PDFs, or Markdown files you want to index into the `raw_data/` directory (or a custom directory).
 
 ```bash
 mkdir -p raw_data
@@ -55,7 +55,7 @@ echo "Cassette AI uses hot-swappable FAISS memory components." > raw_data/sample
 
 ### 3. Usage
 
-Run the full interactive RAG pipeline:
+You can run the full interactive RAG pipeline in default auto-mode:
 
 ```bash
 uv run main.py
@@ -65,6 +65,21 @@ uv run main.py
 - The system will detect if you are missing a `GEMINI_API_KEY`.
 - It will securely prompt you for your key and save it to `~/.config/cassette-ai/config` with strict `600` permissions.
 - It will then "record" your `raw_data/` into a "master_tape" and open an interactive chat session.
+
+#### 🎛️ Advanced CLI Usage
+
+Cassette AI provides flexible CLI arguments to manage multiple document sets and tapes:
+
+```bash
+# Record a new tape from a specific directory
+uv run main.py --record --data-dir my_research --tape science_tape
+
+# Play (chat with) an existing tape
+uv run main.py --play --tape science_tape
+
+# Auto-mode with a specific tape and directory
+uv run main.py --data-dir ./finance_pdfs --tape finance
+```
 
 ## 🔐 Security & Privacy
 
