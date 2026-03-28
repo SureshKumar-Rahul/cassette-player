@@ -12,6 +12,7 @@ class CassettePlayer:
     Now supports retrieving provenance metadata (source file, page).
     """
     def __init__(self, model_name: str = 'all-MiniLM-L6-v2'):
+        self.model_name = model_name
         self.model = SentenceTransformer(model_name)
         self.index: faiss.Index | None = None
         self.db_path: Path | None = None
@@ -33,6 +34,24 @@ class CassettePlayer:
 
         if not cassette_path.exists() or not db_path.exists():
             raise FileNotFoundError(f"Cassette files (.faiss or .db) for '{name}' not found in {input_dir}")
+
+        # Verify model signature to prevent C++ dimension mismatch crashes
+        conn = sqlite3.connect(str(db_path))
+        cursor = conn.cursor()
+        try:
+            cursor.execute("CREATE TABLE IF NOT EXISTS tape_info (key TEXT PRIMARY KEY, value TEXT)")
+            result = cursor.execute("SELECT value FROM tape_info WHERE key='model_name'").fetchone()
+            if result and result[0] != self.model_name:
+                conn.close()
+                raise ValueError(
+                    f"Model mismatch! Tape '{name}' was recorded with '{result[0]}', "
+                    f"but Player is using '{self.model_name}'. "
+                    "Cannot play this cassette with the current model."
+                )
+        except sqlite3.OperationalError:
+            pass # Legacy tape
+        finally:
+            conn.close()
 
         self.index = faiss.read_index(str(cassette_path)) # type: ignore
         self.db_path = db_path

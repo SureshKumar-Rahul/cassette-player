@@ -21,6 +21,7 @@ class CassetteRecorder:
         chunk_size: int = 500, 
         chunk_overlap: int = 50
     ):
+        self.model_name = model_name
         self.model = SentenceTransformer(model_name)
         self.text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size, 
@@ -46,12 +47,26 @@ class CassetteRecorder:
         db_path = input_dir / f"{name}.db"
 
         if cassette_path.exists() and db_path.exists():
-            self.index = faiss.read_index(str(cassette_path)) # type: ignore
-            
             conn = sqlite3.connect(str(db_path))
             cursor = conn.cursor()
             
-            # Ensure the files tracking table exists (for backwards compatibility with V2)
+            # Verify the embedding model matches to prevent C++ FAISS crashes
+            try:
+                cursor.execute("CREATE TABLE IF NOT EXISTS tape_info (key TEXT PRIMARY KEY, value TEXT)")
+                result = cursor.execute("SELECT value FROM tape_info WHERE key='model_name'").fetchone()
+                if result and result[0] != self.model_name:
+                    conn.close()
+                    raise ValueError(
+                        f"Model mismatch! Tape '{name}' was recorded with '{result[0]}', "
+                        f"but Recorder is using '{self.model_name}'. "
+                        "FAISS indices are tied to specific vector dimensions and cannot be mixed."
+                    )
+            except sqlite3.OperationalError:
+                pass # Legacy tape without tape_info
+                
+            self.index = faiss.read_index(str(cassette_path)) # type: ignore
+            
+            # Ensure the files tracking table exists
             cursor.execute("CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, source TEXT)")
             self.known_hashes = {row[0] for row in cursor.execute("SELECT hash FROM files").fetchall()}
             
@@ -183,6 +198,10 @@ class CassetteRecorder:
             )
         ''')
         cursor.execute("CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, source TEXT)")
+        cursor.execute("CREATE TABLE IF NOT EXISTS tape_info (key TEXT PRIMARY KEY, value TEXT)")
+        
+        # Save model signature
+        cursor.execute("INSERT OR REPLACE INTO tape_info (key, value) VALUES ('model_name', ?)", (self.model_name,))
         
         # Insert all NEW chunks and their metadata
         data_to_insert = [
