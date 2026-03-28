@@ -61,14 +61,15 @@ class CassetteRecorder:
         """
         Persists the index and chunk metadata to the specified directory.
         """
-        if self.index is None or not self.chunks:
+        index = self.index
+        if index is None or not self.chunks:
             raise ValueError("No index or chunks found to save. Run record_directory first.")
 
         output_dir.mkdir(parents=True, exist_ok=True)
         cassette_path = output_dir / f"{name}.faiss"
         meta_path = output_dir / f"{name}.pkl"
 
-        faiss.write_index(self.index, str(cassette_path))
+        faiss.write_index(index, str(cassette_path))
         with open(meta_path, 'wb') as f:
             pickle.dump(self.chunks, f)
         
