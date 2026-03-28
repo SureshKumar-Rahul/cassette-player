@@ -1,9 +1,18 @@
 import os
+import sys
 import argparse
 from pathlib import Path
+from rich.console import Console
+from rich.panel import Panel
+from rich.markdown import Markdown
+from rich.prompt import Prompt
+from rich.text import Text
+
 from engine.recoder import CassetteRecorder
 from engine.player import CassettePlayer
 from engine.synthesizer import CassetteSynthesizer
+
+console = Console()
 
 def main():
     parser = argparse.ArgumentParser(description="📼 Cassette AI: Modular Local RAG System")
@@ -18,7 +27,7 @@ def main():
     
     args = parser.parse_args()
 
-    print("[*] Initializing Cassette AI System")
+    console.print(Panel.fit("[bold cyan]📼 Cassette AI Initialized[/bold cyan]", border_style="cyan"))
     
     base_dir = Path.cwd()
     data_path = base_dir / args.data_dir
@@ -30,7 +39,7 @@ def main():
     default_model = "llama3" if args.local else "gemini-2.5-flash"
     model_name = args.model if args.model else default_model
 
-    # If neither record nor play is explicitly passed, default to both (legacy auto-behavior)
+    # Legacy auto-behavior
     is_auto_mode = not args.record and not args.play
     if is_auto_mode:
         args.record = True
@@ -40,37 +49,40 @@ def main():
     if args.record:
         tape_exists = (cassette_dir / f"{tape_name}.faiss").exists()
         
-        # In auto mode, only record if missing. In explicit --record mode, force overwrite/record.
         if not tape_exists or not is_auto_mode:
-            print(f"[*] Starting recording session for tape: '{tape_name}'...")
-            recorder = CassetteRecorder()
-            try:
-                recorder.record_directory(data_path)
-                recorder.save_cassette(tape_name, cassette_dir)
-            except Exception as e:
-                print(f"[!] Recording failed: {e}")
-                if not is_auto_mode:
-                    return
+            with console.status(f"[bold yellow]Recording session starting for tape: '{tape_name}'...[/bold yellow]", spinner="dots"):
+                recorder = CassetteRecorder()
+                try:
+                    recorder.record_directory(data_path)
+                    recorder.save_cassette(tape_name, cassette_dir)
+                    console.print(f"[bold green]✔ Recording complete![/bold green] Saved to {tape_name}")
+                except Exception as e:
+                    console.print(f"[bold red]✘ Recording failed: {e}[/bold red]")
+                    if not is_auto_mode:
+                        return
         else:
-            print(f"[*] Cassette '{tape_name}' already exists. Skipping recording.")
+            console.print(f"[dim]Cassette '{tape_name}' already exists. Skipping recording.[/dim]")
 
     # 2. Playback Phase (Retrieval & Synthesis)
     if args.play:
         player = CassettePlayer()
         try:
             player.insert_cassette(tape_name, cassette_dir)
+            console.print(f"[bold green]✔ Loaded '{tape_name}' into Player.[/bold green]")
         except Exception as e:
-            print(f"[!] Failed to insert cassette: {e}")
-            print("    Hint: Try running with --record to create it first.")
+            console.print(Panel(f"[bold red]Failed to insert cassette:[/bold red] {e}\n\nHint: Try running with [bold]--record[/bold] to create it first.", border_style="red"))
             return
         
         # Initialize the synthesizer with the chosen engine
-        synthesizer = CassetteSynthesizer(engine=engine, model_name=model_name)
+        with console.status(f"[bold blue]Warming up {engine.capitalize()} engine...[/bold blue]"):
+            synthesizer = CassetteSynthesizer(engine=engine, model_name=model_name)
 
         # User loop
+        console.print("\n[bold cyan]Chat session started. Type 'exit' to quit.[/bold cyan]")
         while True:
-            query = input(f"\n[?] Ask Cassette AI (Tape: {tape_name}) or 'exit' to quit: ")
+            query = Prompt.ask(f"\n[bold magenta]Ask Cassette AI[/bold magenta] (Tape: [yellow]{tape_name}[/yellow])")
             if query.lower() in ('exit', 'quit'):
+                console.print("[dim]Ejecting tape. Goodbye![/dim]")
                 break
 
             try:
@@ -79,14 +91,17 @@ def main():
                 context_chunks = [chunk for chunk, score in results]
                 
                 # Step 2: Generation
-                print(f"[*] Synthesizing answer via {engine.capitalize()}...")
-                answer = synthesizer.generate_answer(query, context_chunks)
+                with console.status(f"[bold blue]Synthesizing answer via {engine.capitalize()}...[/bold blue]", spinner="aesthetic"):
+                    answer = synthesizer.generate_answer(query, context_chunks)
                 
-                print("\n--- CASSETTE AI ANSWER ---")
-                print(answer)
-                print("--------------------------")
+                # Render the answer as beautiful Markdown
+                console.print(Panel(Markdown(answer), title="[bold green]Cassette AI Response[/bold green]", border_style="green", expand=False))
             except Exception as e:
-                print(f"[!] Operation failed: {e}")
+                console.print(f"[bold red]✘ Operation failed: {e}[/bold red]")
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        console.print("\n[dim]Ejecting tape. Goodbye![/dim]")
+        sys.exit(0)
