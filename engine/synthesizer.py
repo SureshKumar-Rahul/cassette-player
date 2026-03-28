@@ -69,11 +69,18 @@ class CassetteSynthesizer:
             # Ollama requires no API key, but we must use the OpenAI /v1 endpoint
             self.client = OpenAI(base_url=self.api_base, api_key="ollama")
             
-            # Fast check if Ollama is responsive
+            # Fast check if Ollama is responsive and the model exists
             try:
-                self.client.models.list()
+                available_models = [m.id for m in self.client.models.list().data]
+                model_exists = any(m == self.model_name or m.startswith(f"{self.model_name}:") for m in available_models)
+                
+                if not model_exists:
+                    print(f"\n[!] Local model '{self.model_name}' is not installed in Ollama.")
+                    print(f"    Please open a terminal and run:  ollama run {self.model_name}")
+                    self.client = None # Prevent crashing during synthesis
             except Exception as e:
                 print(f"[!] Warning: Could not connect to local Ollama at {self.api_base}. Ensure the daemon is running.")
+                self.client = None
                 
         elif self.provider == "anthropic":
             api_key = self._ensure_api_key("ANTHROPIC_API_KEY")
