@@ -47,21 +47,23 @@ def main():
 
     # 1. Recording Phase (Ingestion)
     if args.record:
-        tape_exists = (cassette_dir / f"{tape_name}.faiss").exists()
-        
-        if not tape_exists or not is_auto_mode:
-            with console.status(f"[bold yellow]Recording session starting for tape: '{tape_name}'...[/bold yellow]", spinner="dots"):
-                recorder = CassetteRecorder()
-                try:
-                    recorder.record_directory(data_path)
+        with console.status(f"[bold yellow]Checking documents for tape: '{tape_name}'...[/bold yellow]", spinner="dots"):
+            recorder = CassetteRecorder()
+            try:
+                # Load existing tape if it exists to prevent duplicate indexing
+                recorder.load_tape(tape_name, cassette_dir)
+                recorder.record_directory(data_path)
+                
+                # Only save if new chunks were actually processed
+                if recorder.chunks:
                     recorder.save_cassette(tape_name, cassette_dir)
-                    console.print(f"[bold green]✔ Recording complete![/bold green] Saved to {tape_name}")
-                except Exception as e:
-                    console.print(f"[bold red]✘ Recording failed: {e}[/bold red]")
-                    if not is_auto_mode:
-                        return
-        else:
-            console.print(f"[dim]Cassette '{tape_name}' already exists. Skipping recording.[/dim]")
+                    console.print(f"[bold green]✔ Recording complete![/bold green] Tape '{tape_name}' updated.")
+                else:
+                    console.print(f"[dim]Cassette '{tape_name}' is already up-to-date. Skipping write.[/dim]")
+            except Exception as e:
+                console.print(f"[bold red]✘ Recording failed: {e}[/bold red]")
+                if not is_auto_mode:
+                    return
 
     # 2. Playback Phase (Retrieval & Synthesis)
     if args.play:

@@ -1,8 +1,9 @@
 import faiss
 import sqlite3
 import re
+import hashlib
 from pathlib import Path
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Set, Tuple
 import numpy as np
 from sentence_transformers import SentenceTransformer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -12,6 +13,7 @@ class CassetteRecorder:
     """
     Handles the ingestion, chunking, and indexing of raw data.
     Uses FAISS for vectors and SQLite for O(1) memory metadata storage.
+    Now supports Appending and File Hashing to prevent duplicate embedding.
     """
     def __init__(
         self, 
@@ -27,16 +29,56 @@ class CassetteRecorder:
         )
         self.index: Optional[faiss.Index] = None
         self.chunks: List[str] = []
-        self.metadata: List[Dict[str, Any]] = [] # Store provenance
+        self.metadata: List[Dict[str, Any]] = []
+        self.known_hashes: Set[str] = set()
+        self.new_hashes: List[Tuple[str, str]] = []
+        self.start_id: int = 0
+
+    def _sanitize_name(self, name: str) -> str:
+        if not re.match(r"^[a-zA-Z0-9_-]+$", name):
+            raise ValueError(f"Invalid cassette name '{name}'. Use only alphanumeric characters, '_', and '-'.")
+        return name
+
+    def load_tape(self, name: str, input_dir: Path) -> None:
+        """Loads an existing tape to append new files to it."""
+        name = self._sanitize_name(name)
+        cassette_path = input_dir / f"{name}.faiss"
+        db_path = input_dir / f"{name}.db"
+
+        if cassette_path.exists() and db_path.exists():
+            self.index = faiss.read_index(str(cassette_path)) # type: ignore
+            
+            conn = sqlite3.connect(str(db_path))
+            cursor = conn.cursor()
+            
+            # Ensure the files tracking table exists (for backwards compatibility with V2)
+            cursor.execute("CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, source TEXT)")
+            self.known_hashes = {row[0] for row in cursor.execute("SELECT hash FROM files").fetchall()}
+            
+            self.start_id = self.index.ntotal
+            conn.close()
+            print(f"[*] Loaded existing tape '{name}' with {self.start_id} chunks. Ready to append.")
+        else:
+            self.known_hashes = set()
+            self.start_id = 0
+
+    def _calculate_hash(self, file_path: Path) -> str:
+        """Calculates MD5 hash of a file."""
+        hasher = hashlib.md5()
+        with open(file_path, 'rb') as f:
+            buf = f.read(65536)
+            while len(buf) > 0:
+                hasher.update(buf)
+                buf = f.read(65536)
+        return hasher.hexdigest()
 
     def _load_pdf(self, file_path: Path) -> List[Dict[str, Any]]:
-        """Extracts text and page numbers from a PDF."""
         pages_data = []
         try:
             reader = PdfReader(file_path)
             for i, page in enumerate(reader.pages):
                 text = page.extract_text()
-                if text.strip():
+                if text and text.strip():
                     pages_data.append({"text": text, "source": file_path.name, "page": i + 1})
             return pages_data
         except Exception as e:
@@ -44,10 +86,9 @@ class CassetteRecorder:
             return []
 
     def _load_text(self, file_path: Path) -> List[Dict[str, Any]]:
-        """Extracts text from a plain text or markdown file."""
         try:
             text = file_path.read_text(encoding='utf-8')
-            if text.strip():
+            if text and text.strip():
                  return [{"text": text, "source": file_path.name, "page": 1}]
             return []
         except Exception as e:
@@ -61,65 +102,78 @@ class CassetteRecorder:
         all_text_chunks = []
         all_metadata = []
         extensions = [".txt", ".md", ".pdf"]
+        files_processed = 0
         
         for ext in extensions:
             for file_path in data_path.glob(f"*{ext}"):
                 
-                # Load document structure (text + metadata)
+                # Check file hash to avoid duplicate processing
+                file_hash = self._calculate_hash(file_path)
+                if file_hash in self.known_hashes:
+                    continue # Skip! Already indexed.
+                
                 doc_parts = self._load_pdf(file_path) if ext == ".pdf" else self._load_text(file_path)
                 
                 for part in doc_parts:
-                    # Split the text of this specific part/page
                     file_chunks = self.text_splitter.split_text(part["text"])
                     all_text_chunks.extend(file_chunks)
                     
-                    # Duplicate the metadata for every chunk generated from this part
                     for _ in file_chunks:
                         all_metadata.append({
                             "source": part["source"],
                             "page": part["page"]
                         })
+                
+                self.new_hashes.append((file_hash, file_path.name))
+                files_processed += 1
 
         if not all_text_chunks:
-            raise ValueError("[!] No documents found to index.")
+            if files_processed == 0:
+                print("[*] No new documents found to index. Tape is up-to-date.")
+            return
 
+        print(f"[*] Indexed {files_processed} new documents ({len(all_text_chunks)} chunks).")
         self.chunks = all_text_chunks
         self.metadata = all_metadata
         self._build_index()
 
     def _build_index(self) -> None:
+        if not self.chunks:
+            return
+            
         vectors = self.model.encode(self.chunks)
         dimension = vectors.shape[1]
-        self.index = faiss.IndexFlatL2(dimension)
+        
+        if self.index is None:
+            self.index = faiss.IndexFlatL2(dimension)
+            
         self.index.add(vectors.astype('float32')) # type: ignore
-
-    def _sanitize_name(self, name: str) -> str:
-        if not re.match(r"^[a-zA-Z0-9_-]+$", name):
-            raise ValueError(f"Invalid cassette name '{name}'. Use only alphanumeric characters, '_', and '-'.")
-        return name
 
     def save_cassette(self, name: str, output_dir: Path) -> None:
         """
         Persists the index securely. FAISS stores vectors, SQLite stores text and metadata.
+        Appends to existing files if they exist.
         """
+        if not self.chunks:
+            return # Nothing new to save
+            
         index = self.index
-        if index is None or not self.chunks:
-            raise ValueError("No index or chunks found to save. Run record_directory first.")
-        
+        if index is None:
+            return
+            
         name = self._sanitize_name(name)
         output_dir.mkdir(parents=True, exist_ok=True)
         
         cassette_path = output_dir / f"{name}.faiss"
         db_path = output_dir / f"{name}.db"
 
-        # Save Vectors
+        # Save Vectors (FAISS overwrite the entire file with the appended memory index)
         faiss.write_index(index, str(cassette_path)) # type: ignore
 
-        # Save Metadata to SQLite
+        # Append Metadata to SQLite
         conn = sqlite3.connect(str(db_path))
         cursor = conn.cursor()
         
-        # Upgraded Schema to include Provenance
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS chunks (
                 id INTEGER PRIMARY KEY,
@@ -128,16 +182,17 @@ class CassetteRecorder:
                 page INTEGER NOT NULL
             )
         ''')
+        cursor.execute("CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, source TEXT)")
         
-        cursor.execute('DELETE FROM chunks')
-        
-        # Insert all chunks and their metadata
+        # Insert all NEW chunks and their metadata
         data_to_insert = [
-            (i, chunk, meta["source"], meta["page"]) 
+            (self.start_id + i, chunk, meta["source"], meta["page"]) 
             for i, (chunk, meta) in enumerate(zip(self.chunks, self.metadata))
         ]
         
         cursor.executemany('INSERT INTO chunks (id, text, source, page) VALUES (?, ?, ?, ?)', data_to_insert)
+        cursor.executemany('INSERT INTO files (hash, source) VALUES (?, ?)', self.new_hashes)
         
         conn.commit()
         conn.close()
+        print(f"[+] Cassette '{name}' updated successfully in {output_dir}")
