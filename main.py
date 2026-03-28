@@ -130,6 +130,7 @@ def main():
     
     # Advanced Retrieval
     parser.add_argument("--omni", action="store_true", help="Omni-Search: Search across ALL tapes simultaneously")
+    parser.add_argument("--fast", action="store_true", help="Disable Neural Re-Ranker for instant retrieval on CPU")
     parser.add_argument("--top-k", type=int, default=5, help="Number of context chunks to retrieve and send to the LLM")
     parser.add_argument("--max-tokens", type=int, default=8192, help="Maximum prompt token window (default 8192)")
     parser.add_argument("--chunk-size", type=int, default=1000, help="Chunk size for document parsing")

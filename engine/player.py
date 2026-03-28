@@ -2,19 +2,44 @@ import re
 from pathlib import Path
 from typing import List, Dict, Any
 import chromadb
+import logging
 from sentence_transformers import CrossEncoder
+import torch
+
+logger = logging.getLogger("CassetteAI")
 
 class CassettePlayer:
     """
     Handles playback (retrieval) using the Unified Omni-Collection.
-    Features Omni-Search and Intelligent Re-Ranking limits.
+    Features Omni-Search and Optional Intelligent Re-Ranking.
     """
-    def __init__(self, reranker_model: str = 'cross-encoder/ms-marco-MiniLM-L-6-v2'):
+    def __init__(self, use_reranker: bool = True, reranker_model: str = 'cross-encoder/ms-marco-MiniLM-L-6-v2'):
         self.collection = None
         self.loaded_cassette: str | None = None
         self.storage_dir: Path | None = None
-        self.reranker = CrossEncoder(reranker_model)
+        self.use_reranker = use_reranker
         self.collection_name = "cassette_master"
+        
+        self.reranker = None
+        if self.use_reranker:
+            self._initialize_reranker(reranker_model)
+
+    def _initialize_reranker(self, model_name: str):
+        """Initializes the Cross-Encoder and warns if running on a slow CPU."""
+        device = "cpu"
+        if torch.cuda.is_available():
+            device = "cuda"
+        elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            device = "mps"
+            
+        if device == "cpu":
+            logger.warning("[!] No GPU detected (CUDA/MPS). Cross-Encoder Re-Ranking will run on CPU.")
+            logger.warning("    This may cause 5-10 second delays during Omni-Search queries.")
+            logger.warning("    Hint: Use the '--fast' flag to disable the neural re-ranker for instant CPU retrieval.")
+        else:
+            logger.debug(f"Hardware accelerator detected ({device.upper()}). Re-Ranker initialized.")
+            
+        self.reranker = CrossEncoder(model_name, device=device)
 
     def _sanitize_name(self, name: str) -> str:
         if not re.match(r"^[a-zA-Z0-9_-]+$", name):
@@ -98,22 +123,38 @@ class CassettePlayer:
         if not docs:
             return formatted_results
 
-        # Stage 2: Re-Rank Deep
-        cross_inp = [[query, doc] for doc in docs]
-        scores = self.reranker.predict(cross_inp)
-        
+        # Stage 2: Re-Rank Deep or Fast Return
         scored_chunks = []
-        for doc, meta, score in zip(docs, metas, scores):
-            scored_chunks.append({
-                "text": doc,
-                "source": meta.get("source", "Unknown"),
-                "page": meta.get("page", 1),
-                "tape": meta.get("tape", "Unknown"),
-                "rerank_score": float(score)
-            })
+        if self.use_reranker and self.reranker is not None:
+            cross_inp = [[query, doc] for doc in docs]
+            scores = self.reranker.predict(cross_inp)
             
-        # Sort by the new re-rank score (highest is best)
-        scored_chunks.sort(key=lambda x: x["rerank_score"], reverse=True)
+            for doc, meta, score in zip(docs, metas, scores):
+                scored_chunks.append({
+                    "text": doc,
+                    "source": meta.get("source", "Unknown"),
+                    "page": meta.get("page", 1),
+                    "tape": meta.get("tape", "Unknown"),
+                    "rerank_score": float(score)
+                })
+            
+            # Sort by the new re-rank score (highest is best)
+            scored_chunks.sort(key=lambda x: x["rerank_score"], reverse=True)
+            
+        else:
+            # Fast Return (Use ChromaDB's native ANN distances if available, assuming they are ordered best to worst)
+            dists = results.get('distances')
+            distances = dists[0] if dists else [0.0] * len(docs)
+            for doc, meta, dist in zip(docs, metas, distances):
+                scored_chunks.append({
+                    "text": doc,
+                    "source": meta.get("source", "Unknown"),
+                    "page": meta.get("page", 1),
+                    "tape": meta.get("tape", "Unknown"),
+                    "rerank_score": -float(dist) # Invert distance since lower is better, but sorting requires highest
+                })
+            # ChromaDB already returns them sorted by distance, but we sort to be absolutely sure
+            scored_chunks.sort(key=lambda x: x["rerank_score"], reverse=True)
         
         # Keep only the precise top_k chunks globally
         formatted_results = scored_chunks[:top_k]

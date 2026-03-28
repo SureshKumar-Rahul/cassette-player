@@ -150,6 +150,9 @@ class CassetteRecorder:
 
         import concurrent.futures
         
+        failed_files = []
+        processed_since_save = 0
+        
         if files_to_process:
             logger.info(f"Parsing {len(files_to_process)} new/modified documents in parallel...")
             with concurrent.futures.ThreadPoolExecutor() as executor:
@@ -172,11 +175,29 @@ class CassetteRecorder:
                             total_chunks += len(result["ids"])
                             
                         state[file_name] = file_hash
-                        self._save_state_atomically(state, state_file)
+                        processed_since_save += 1
+                        
+                        # Batch SSD writes to prevent O(N^2) IO bottleneck
+                        if processed_since_save >= 50:
+                            self._save_state_atomically(state, state_file)
+                            processed_since_save = 0
+                            
                     except Exception as e:
-                        logger.error(f"Error processing {file_name}: {e}")
+                        error_msg = str(e)
+                        logger.error(f"Failed to process '{file_name}': {error_msg}")
+                        failed_files.append({"file": file_name, "error": error_msg})
 
-        if files_processed == 0 and pruned_files == 0:
+            # Final state flush
+            self._save_state_atomically(state, state_file)
+            
+            # Dead Letter Queue: Generate Ingestion Report
+            if failed_files:
+                dlq_path = storage_dir / f"{tape_name}_ingestion_errors.json"
+                with open(dlq_path, 'w', encoding='utf-8') as f:
+                    json.dump(failed_files, f, indent=4)
+                logger.warning(f"⚠️ {len(failed_files)} documents failed to parse. See DLQ report at: {dlq_path}")
+
+        if files_processed == 0 and pruned_files == 0 and not failed_files:
             logger.info("No documents found to index or prune. Tape is perfectly synced.")
         else:
             logger.info(f"Tape '{tape_name}' synced successfully! (Upserted {files_processed} files, Pruned {pruned_files} files).")
