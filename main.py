@@ -22,8 +22,8 @@ def main():
     parser.add_argument("--data-dir", type=str, default="raw_data", help="Directory containing raw documents to index")
     
     # Engine configuration arguments
-    parser.add_argument("--local", action="store_true", help="Use local Ollama for synthesis (100% air-gapped)")
-    parser.add_argument("--model", type=str, help="Specific model to use (default: gemini-2.5-flash or llama3 for local)")
+    parser.add_argument("--cloud", action="store_true", help="Use cloud-based Google Gemini for synthesis instead of local Ollama")
+    parser.add_argument("--model", type=str, help="Specific model to use (default: llama3 for local, gemini-2.5-flash for cloud)")
     
     args = parser.parse_args()
 
@@ -34,9 +34,9 @@ def main():
     cassette_dir = base_dir / 'cassettes'
     tape_name = args.tape
 
-    # Determine Engine and Model
-    engine = "ollama" if args.local else "gemini"
-    default_model = "llama3" if args.local else "gemini-2.5-flash"
+    # Determine Engine and Model (Privacy-First Default: Local Ollama)
+    engine = "gemini" if args.cloud else "ollama"
+    default_model = "gemini-2.5-flash" if args.cloud else "llama3"
     model_name = args.model if args.model else default_model
 
     # Legacy auto-behavior

@@ -62,9 +62,8 @@ uv run main.py
 ```
 
 **First Run Experience:**
-- The system will detect if you are missing a `GEMINI_API_KEY`.
-- It will securely prompt you for your key and save it to `~/.config/cassette-ai/config` with strict `600` permissions.
-- It will then "record" your `raw_data/` into a "master_tape" and open an interactive chat session.
+- By default, Cassette AI runs in **100% Air-Gapped Mode** using your local Ollama instance (default model: `llama3`). No data leaves your machine.
+- If you prefer to use Google's Gemini 2.5 Flash, run the tool with the `--cloud` flag. It will securely prompt you for your key and save it to `~/.config/cassette-ai/config` with strict `600` permissions.
 
 #### 🎛️ Advanced CLI Usage
 
@@ -80,17 +79,17 @@ uv run main.py --play --tape science_tape
 # Auto-mode with a specific tape and directory
 uv run main.py --data-dir ./finance_pdfs --tape finance
 
-# 100% Air-Gapped Mode (Local LLM via Ollama)
-uv run main.py --local
+# Use Google Gemini (Cloud) instead of the default local Ollama
+uv run main.py --cloud
 # Specify a different local model (default is llama3)
-uv run main.py --local --model mistral
+uv run main.py --model mistral
 ```
 
 ## 🔐 Security & Privacy
 
 - **No Serialization Exploits:** V2 relies entirely on ChromaDB's embedded storage, completely avoiding unsafe `pickle` vulnerabilities common in other RAG implementations.
 - **Path Sanitization:** Cassette names are strictly validated to prevent path traversal attacks.
-- **Data Privacy:** Local text chunks are only sent to the Gemini API during the *Synthesis* phase. Use the `--local` flag for zero data telemetry.
+- **Data Privacy (Default Offline):** Cassette AI is **Privacy-First**. By default, it uses local Ollama models. Your text chunks are only sent to the Gemini API if you explicitly opt-in using the `--cloud` flag.
 - **Permissions:** Configuration directories and secret files are created with owner-only (`700`/`600`) access.
 
 ## ✨ Key Features Implemented
