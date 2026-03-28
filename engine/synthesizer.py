@@ -17,24 +17,32 @@ class CassetteSynthesizer:
         self.ollama_url = ollama_url
         self.client: Optional[genai.Client] = None
         
-        if self.engine == "gemini":
-            # Define configuration paths
-            self.local_env = Path('.env')
-            self.global_config_dir = Path.home() / '.config' / 'cassette-ai'
-            self.global_config_file = self.global_config_dir / 'config'
-            self._ensure_api_key()
-        elif self.engine == "ollama":
+        # Define configuration paths
+        self.local_env = Path('.env')
+        self.global_config_dir = Path.home() / '.config' / 'cassette-ai'
+        self.global_config_file = self.global_config_dir / 'config'
+        
+        if self.engine == "ollama":
             print(f"[*] Initializing local Ollama synthesis (Model: {self.model_name})")
-            self._check_ollama()
+            if not self._check_ollama():
+                print("\n[!] Ollama is not running or unreachable.")
+                print("[*] Automatically falling back to Google Gemini (Cloud API)...\n")
+                self.engine = "gemini"
+                self.model_name = "gemini-2.5-flash"
 
-    def _check_ollama(self):
-        """Validates that Ollama is running and accessible."""
+        if self.engine == "gemini":
+            self._ensure_api_key()
+
+    def _check_ollama(self) -> bool:
+        """Validates that Ollama is running and accessible. Returns True if alive."""
         try:
             response = requests.get(self.ollama_url)
-            if response.status_code != 200:
-                print(f"[!] Warning: Ollama returned status {response.status_code} at {self.ollama_url}")
+            if response.status_code == 200:
+                return True
+            print(f"[!] Warning: Ollama returned status {response.status_code} at {self.ollama_url}")
+            return False
         except requests.exceptions.ConnectionError:
-            print(f"[!] Error: Could not connect to Ollama at {self.ollama_url}. Is the service running?")
+            return False
 
     def _ensure_api_key(self):
         """
