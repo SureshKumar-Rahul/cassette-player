@@ -88,14 +88,13 @@ uv run main.py --local --model mistral
 
 ## 🔐 Security & Privacy
 
-- **No Pickle:** We use `json` for metadata to prevent Arbitrary Code Execution (RCE) vulnerabilities common in other RAG implementations.
+- **No Serialization Exploits:** V2 relies entirely on ChromaDB's embedded storage, completely avoiding unsafe `pickle` vulnerabilities common in other RAG implementations.
 - **Path Sanitization:** Cassette names are strictly validated to prevent path traversal attacks.
-- **Data Privacy:** Local text chunks are only sent to the Gemini API during the *Synthesis* phase. If your data is extremely sensitive, you can modify the synthesizer to use a local LLM like Ollama.
+- **Data Privacy:** Local text chunks are only sent to the Gemini API during the *Synthesis* phase. Use the `--local` flag for zero data telemetry.
 - **Permissions:** Configuration directories and secret files are created with owner-only (`700`/`600`) access.
 
-## 📝 Roadmap
+## ✨ Key Features Implemented
 
-- **Advanced Chunking:** Support for PDF parsing and markdown-aware splitting.
-- **Local Synthesis:** Optional integration with Ollama for 100% air-gapped RAG.
-- **Index Updating:** Ability to append new documents to an existing cassette.
-end new documents to an existing cassette.
+- **Multi-Format Parsing:** Full support for extracting text from `.pdf`, `.md`, and `.txt` files with intelligent, markdown-aware chunking.
+- **Local Synthesis:** Seamless integration with Ollama for 100% air-gapped, offline RAG generation.
+- **True Upserts:** Edit your documents and re-run. The system automatically detects changes and overwrites specific chunks natively via ChromaDB without duplicating data.
