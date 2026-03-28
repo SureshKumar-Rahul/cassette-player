@@ -1,24 +1,26 @@
 import re
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Set
 import chromadb
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from pypdf import PdfReader
+import pymupdf4llm
 
 class CassetteRecorder:
     """
     Handles the ingestion, chunking, and indexing of raw data into ChromaDB.
-    Supports True Upserts and living documents natively.
+    Supports True Sync (Pruning deleted files), Upserts (Living Documents), 
+    and Intelligent Parsing (Markdown formatting for PDFs).
     """
     def __init__(
         self, 
         chunk_size: int = 500, 
         chunk_overlap: int = 50
     ):
+        # We now use a Markdown-friendly splitter since we convert PDFs to Markdown
         self.text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size, 
             chunk_overlap=chunk_overlap,
-            separators=["\n\n", "\n", ".", " ", ""]
+            separators=["\n## ", "\n### ", "\n#### ", "\n\n", "\n", ".", " ", ""]
         )
 
     def _sanitize_name(self, name: str) -> str:
@@ -27,19 +29,23 @@ class CassetteRecorder:
         return name
 
     def _load_pdf(self, file_path: Path) -> List[Dict[str, Any]]:
+        """Intelligently converts PDF to Markdown, preserving tables and structure."""
         pages_data = []
         try:
-            reader = PdfReader(file_path)
-            for i, page in enumerate(reader.pages):
-                text = page.extract_text()
+            # page_chunks=True returns a list of dicts with 'text' and 'metadata'
+            chunks = pymupdf4llm.to_markdown(str(file_path), page_chunks=True)
+            for chunk in chunks:
+                text = chunk.get("text", "")
                 if text and text.strip():
-                    pages_data.append({"text": text, "source": file_path.name, "page": i + 1})
+                    page_num = chunk.get("metadata", {}).get("page", 1)
+                    pages_data.append({"text": text, "source": file_path.name, "page": page_num})
             return pages_data
         except Exception as e:
-            print(f"[!] Error loading PDF {file_path.name}: {e}")
+            print(f"[!] Error loading PDF {file_path.name} with PyMuPDF4LLM: {e}")
             return []
 
     def _load_text(self, file_path: Path) -> List[Dict[str, Any]]:
+        """Loads plain text or Markdown directly."""
         try:
             text = file_path.read_text(encoding='utf-8')
             if text and text.strip():
@@ -48,6 +54,33 @@ class CassetteRecorder:
         except Exception as e:
             print(f"[!] Error loading text file {file_path.name}: {e}")
             return []
+
+    def _prune_deleted_files(self, collection: chromadb.Collection, disk_files: Set[str]) -> int:
+        """
+        True Sync Engine: Checks ChromaDB for documents that no longer exist on disk
+        and deletes them natively to prevent ghost data and hallucinations.
+        """
+        try:
+            # Query the database for existing metadata to find current sources
+            existing_data = collection.get(include=["metadatas"])
+            db_files = set()
+            if existing_data and "metadatas" in existing_data and existing_data["metadatas"]:
+                for meta in existing_data["metadatas"]:
+                    if meta and "source" in meta:
+                        db_files.add(meta["source"])
+            
+            deleted_files = db_files - disk_files
+            
+            pruned_count = 0
+            for deleted_file in deleted_files:
+                print(f"[!] True Sync: File '{deleted_file}' deleted from disk. Pruning from DB...")
+                collection.delete(where={"source": deleted_file})
+                pruned_count += 1
+                
+            return pruned_count
+        except Exception as e:
+            print(f"[!] Error during True Sync pruning phase: {e}")
+            return 0
 
     def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path) -> None:
         if not data_path.exists():
@@ -66,11 +99,15 @@ class CassetteRecorder:
         files_processed = 0
         total_chunks = 0
         
+        disk_files = set()
+        
+        # Scan the disk first
         for ext in extensions:
             for file_path in data_path.glob(f"*{ext}"):
+                disk_files.add(file_path.name)
+                
                 doc_parts = self._load_pdf(file_path) if ext == ".pdf" else self._load_text(file_path)
                 
-                # If the document couldn't be loaded or is empty, skip
                 if not doc_parts:
                     continue
 
@@ -102,7 +139,10 @@ class CassetteRecorder:
                     files_processed += 1
                     total_chunks += len(ids)
 
-        if files_processed == 0:
-            print("[*] No documents found to index.")
+        # Perform True Sync: Delete chunks belonging to files removed from disk
+        pruned_files = self._prune_deleted_files(collection, disk_files)
+
+        if files_processed == 0 and pruned_files == 0:
+            print("[*] No documents found to index or prune.")
         else:
-            print(f"[+] Tape '{tape_name}' updated successfully with {files_processed} documents ({total_chunks} chunks).")
+            print(f"[+] Tape '{tape_name}' updated successfully! (Upserted {files_processed} files, Pruned {pruned_files} ghost files).")

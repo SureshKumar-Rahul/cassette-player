@@ -87,10 +87,10 @@ class CassetteSynthesizer:
         print(f"[+] Securely saved to {self.global_config_file}")
         return key
 
-    def generate_answer(self, query: str, context_chunks: List[dict]) -> str:
+    def generate_answer(self, query: str, context_chunks: List[dict], chat_history: Optional[List[Dict[str, str]]] = None) -> str:
         """
         Generates a response using the provided query and retrieved context via the chosen engine.
-        Now includes provenance (source and page) to prevent hallucinations.
+        Now includes provenance (source and page) and Conversational Memory (chat_history).
         """
         if self.engine == "gemini" and not self.client:
             return "[!] Synthesizer not properly initialized for Gemini."
@@ -106,17 +106,25 @@ class CassetteSynthesizer:
 
         context_text = "\n\n---\n\n".join(formatted_chunks)
         
+        # Build Chat History String
+        history_text = ""
+        if chat_history:
+            history_text = "\n--- RECENT CONVERSATION HISTORY ---\n"
+            for msg in chat_history[-3:]: # Keep the last 3 turns
+                role = "User" if msg["role"] == "user" else "Cassette AI"
+                history_text += f"{role}: {msg['content']}\n"
+
         prompt = f"""
 You are an AI assistant for the Cassette AI system. 
-Use the following pieces of context to answer the user's question. 
+Use the following pieces of retrieved context to answer the user's question.
 If the answer is not in the context, say that you don't know based on the provided data.
 Keep your answer concise and helpful. 
 ALWAYS cite the source and page number in your answer using the provided tags (e.g., [Source: file.pdf | Page: 1]).
-
---- CONTEXT ---
+{history_text}
+--- RETRIEVED CONTEXT ---
 {context_text}
 
---- USER QUESTION ---
+--- CURRENT USER QUESTION ---
 {query}
 
 --- ANSWER ---

@@ -71,6 +71,9 @@ def main():
         with console.status(f"[bold blue]Warming up {engine.capitalize()} engine...[/bold blue]"):
             synthesizer = CassetteSynthesizer(engine=engine, model_name=model_name)
 
+        # Initialize conversational memory
+        chat_history = []
+
         # User loop
         console.print("\n[bold cyan]Chat session started. Type 'exit' to quit.[/bold cyan]")
         while True:
@@ -83,12 +86,17 @@ def main():
                 # Step 1: Retrieval (Now includes metadata)
                 results = player.play(query, top_k=3)
                 
-                # Step 2: Generation
+                # Step 2: Generation (With conversational memory)
                 with console.status(f"[bold blue]Synthesizing answer via {engine.capitalize()}...[/bold blue]", spinner="aesthetic"):
-                    answer = synthesizer.generate_answer(query, results)
+                    answer = synthesizer.generate_answer(query, results, chat_history)
                 
                 # Render the answer as beautiful Markdown
                 console.print(Panel(Markdown(answer), title="[bold green]Cassette AI Response[/bold green]", border_style="green", expand=False))
+                
+                # Step 3: Update Conversational Memory
+                chat_history.append({"role": "user", "content": query})
+                chat_history.append({"role": "assistant", "content": answer})
+                
             except Exception as e:
                 console.print(f"[bold red]✘ Operation failed: {e}[/bold red]")
 
