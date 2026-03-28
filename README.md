@@ -1,14 +1,14 @@
-# 📼 Cassette AI: The Cassette-Player (V2)
+# 📼 Cassette AI: The Cassette-Player (V3 Omni-Engine)
 
 **Cassette AI** is a fast, modular, and local Retrieval-Augmented Generation (RAG) system. It follows a "hot-swappable" memory metaphor, allowing you to create, update, and chat with different "tapes" of knowledge.
 
-Powered by **ChromaDB** for local vector storage and **Google GenAI** (or **Ollama**) for synthesis, Cassette AI provides a production-grade CLI experience for chatting with your documents.
+Powered by **ChromaDB** for local vector storage and a **Universal API Router** for synthesis, Cassette AI provides a production-grade CLI experience for chatting with your documents.
 
 ## 🎯 Aim
 
 The primary goal of Cassette AI is to provide a clean, highly optimized, and modern foundation for local RAG applications. It focuses on:
 - **Modularity:** Separation of ingestion ("Recording"), retrieval ("Playback"), and generation ("Synthesis").
-- **Living Documents (True Upserts):** Unlike append-only FAISS systems, Cassette AI V2 uses ChromaDB to seamlessly update and overwrite documents as they change, preventing ghost data and hallucinations.
+- **Living Documents (True Upserts):** Unlike append-only FAISS systems, Cassette AI V3 uses ChromaDB to seamlessly update and overwrite documents as they change, preventing ghost data and hallucinations.
 - **Unified Storage:** Vectors and metadata are stored atomically in a single embedded database, ensuring they never fall out of sync.
 - **XDG Compliance & Security:** Clean configuration management (`~/.config/cassette-ai/`) and strict path sanitization.
 
@@ -26,7 +26,8 @@ The system is split into three primary engines:
     - Performs lightning-fast Approximate Nearest Neighbor (ANN) searches to retrieve relevant context and precise provenance metadata (Source File & Page Number).
 
 3.  **`CassetteSynthesizer` (Generation):**
-    - Uses the modern `google-genai` SDK with **Gemini 2.5 Flash** or **Ollama** for 100% air-gapped offline use.
+    - Built on the official `openai` and `anthropic` SDKs for absolute security.
+    - Universally supports **Ollama, OpenAI, Anthropic, Groq, and Gemini**, or any custom OpenAI-compatible server.
     - Synthesizes natural language answers with explicit citations.
 
 ## 🚀 Quick Start
@@ -105,3 +106,5 @@ cassette --model mistral                       # Specify a different local Ollam
 - **True Sync & Upserts:** Edit or delete your documents and re-run. The system automatically detects missing files on your hard drive and prunes their ghost chunks from ChromaDB. Modified files are explicitly overwritten without duplicating data.
 - **Conversational Memory:** Cassette AI maintains a sliding window of your chat history. You can ask follow-up questions and the AI will remember the context.
 - **Smart Offline Fallback:** Seamless integration with Ollama for 100% air-gapped, offline RAG generation. If Ollama isn't running, the system gracefully falls back to the Gemini API instead of crashing.
+m gracefully falls back to the Gemini API instead of crashing.
+shing.
