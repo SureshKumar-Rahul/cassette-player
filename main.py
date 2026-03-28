@@ -15,13 +15,31 @@ from rich.logging import RichHandler
 console = Console()
 
 def setup_logging(verbose: bool):
+    import warnings
+    # Suppress annoying ML library warnings (e.g., NVML, huggingface unauthenticated)
+    warnings.filterwarnings("ignore", category=UserWarning)
+    os.environ["TRANSFORMERS_VERBOSITY"] = "error"
+    os.environ["TOKENIZERS_PARALLELISM"] = "false"
+    
     level = logging.DEBUG if verbose else logging.INFO
-    logging.basicConfig(
-        level=level,
-        format="%(message)s",
-        datefmt="[%X]",
-        handlers=[RichHandler(console=console, show_path=False)]
-    )
+    
+    # Configure the handler
+    handler = RichHandler(console=console, show_path=False)
+    handler.setFormatter(logging.Formatter("%(message)s", datefmt="[%X]"))
+    
+    # Set root logger to WARNING to silence noisy third-party libraries (httpx, transformers)
+    logging.getLogger().setLevel(logging.WARNING)
+    logging.getLogger().addHandler(handler)
+    
+    # Explicitly set our application logger to the requested level
+    cassette_logger = logging.getLogger("CassetteAI")
+    cassette_logger.setLevel(level)
+    cassette_logger.propagate = False
+    cassette_logger.addHandler(handler)
+    
+    # Silence extremely noisy specific loggers even on debug
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
 
 def handle_list_tapes(cassette_dir: Path):
     import chromadb
