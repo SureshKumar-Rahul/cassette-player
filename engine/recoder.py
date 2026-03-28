@@ -1,5 +1,6 @@
 import faiss
-import pickle
+import json
+import re
 from pathlib import Path
 from typing import List, Optional
 import numpy as np
@@ -57,37 +58,50 @@ class CassetteRecorder:
         self.index.add(vectors.astype('float32'))
         print(f"[+] Index built successfully with {self.index.ntotal} vectors.")
 
+    def _sanitize_name(self, name: str) -> str:
+        """
+        Sanitizes a cassette name to prevent path traversal (e.g. ../../../etc/passwd).
+        Only alphanumeric characters, underscores, and hyphens are allowed.
+        """
+        if not re.match(r"^[a-zA-Z0-9_-]+$", name):
+            raise ValueError(f"Invalid cassette name '{name}'. Use only alphanumeric characters, '_', and '-'.")
+        return name
+
     def save_cassette(self, name: str, output_dir: Path) -> None:
         """
-        Persists the index and chunk metadata to the specified directory.
+        Persists the index and chunk metadata to the specified directory securely.
         """
         index = self.index
         if index is None or not self.chunks:
             raise ValueError("No index or chunks found to save. Run record_directory first.")
+        
+        name = self._sanitize_name(name)
 
         output_dir.mkdir(parents=True, exist_ok=True)
         cassette_path = output_dir / f"{name}.faiss"
-        meta_path = output_dir / f"{name}.pkl"
+        meta_path = output_dir / f"{name}.json"
 
-        faiss.write_index(index, str(cassette_path))
-        with open(meta_path, 'wb') as f:
-            pickle.dump(self.chunks, f)
+        faiss.write_index(index, str(cassette_path))  # type: ignore
+        with open(meta_path, 'w', encoding='utf-8') as f:
+            json.dump(self.chunks, f)
         
         print(f"[+] Cassette '{name}' saved to {output_dir}")
 
     def load_cassette(self, name: str, input_dir: Path) -> None:
         """
-        Loads a persisted FAISS index and its metadata.
+        Loads a persisted FAISS index and its metadata securely.
         """
+        name = self._sanitize_name(name)
+        
         cassette_path = input_dir / f"{name}.faiss"
-        meta_path = input_dir / f"{name}.pkl"
+        meta_path = input_dir / f"{name}.json"
 
         if not cassette_path.exists() or not meta_path.exists():
             raise FileNotFoundError(f"Cassette files for '{name}' not found in {input_dir}")
 
         self.index = faiss.read_index(str(cassette_path))
-        with open(meta_path, 'rb') as f:
-            self.chunks = pickle.load(f)
+        with open(meta_path, 'r', encoding='utf-8') as f:
+            self.chunks = json.load(f)
         
         print(f"[+] Loaded cassette '{name}' with {len(self.chunks)} chunks.")
 
