@@ -84,10 +84,11 @@ class CassetteRecorder:
         if not doc_parts:
             return result
 
+        global_chunk_counter = 0
         for part in doc_parts:
             file_chunks = self.text_splitter.split_text(part["text"])
-            for chunk_idx, chunk in enumerate(file_chunks):
-                chunk_id = f"{tape_name}-{file_name}-p{part['page']}-c{chunk_idx}"
+            for chunk in file_chunks:
+                chunk_id = f"{tape_name}-{file_name}-c{global_chunk_counter}"
                 result["ids"].append(chunk_id)
                 result["documents"].append(chunk)
                 result["metadatas"].append({
@@ -95,6 +96,7 @@ class CassetteRecorder:
                     "page": part["page"],
                     "tape": tape_name
                 })
+                global_chunk_counter += 1
         return result
 
     def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path) -> None:
@@ -200,7 +202,5 @@ class CassetteRecorder:
 
         if files_processed == 0 and pruned_files == 0 and not failed_files:
             logger.info("No documents found to index or prune. Tape is perfectly synced.")
-        else:
-            logger.info(f"Tape '{tape_name}' synced successfully! (Upserted {files_processed} files, Pruned {pruned_files} files).")une. Tape is perfectly synced.")
         else:
             logger.info(f"Tape '{tape_name}' synced successfully! (Upserted {files_processed} files, Pruned {pruned_files} files).")
