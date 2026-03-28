@@ -1,0 +1,17 @@
+version: "3.8"
+
+services:
+  cassette:
+    build: .
+    # Use host network so the container can natively connect to localhost:11434 (Ollama)
+    network_mode: "host"
+    volumes:
+      # Mount the local raw_data directory so the container can index your files
+      - ./raw_data:/app/raw_data
+      # Mount the local cassettes directory to persist the ChromaDB vector database
+      - ./cassettes:/app/cassettes
+      # Mount the host XDG config directory to persist your API keys and config.toml
+      - ~/.config/cassette-ai:/root/.config/cassette-ai
+    # Example: Override this command when running to perform specific actions:
+    # docker compose run --rm cassette --play --omni
+    command: ["--help"]

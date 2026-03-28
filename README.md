@@ -47,6 +47,18 @@ cd cassette-player
 uv tool install .
 ```
 
+#### 🐳 Docker Installation (Alternative)
+If you don't want to install Python dependencies or deal with C++ build tools, you can run Cassette AI natively containerized via Docker:
+
+```bash
+# Build the container
+docker compose build
+
+# Run any Cassette CLI command through Docker!
+docker compose run --rm cassette --record --tape finance
+docker compose run --rm cassette --play --omni
+```
+
 ### 2. Prepare Raw Data
 
 Place any text files, PDFs, or Markdown files you want to index into the `raw_data/` directory (or a custom directory).
