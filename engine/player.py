@@ -140,7 +140,7 @@ class CassettePlayer:
             
             for doc, meta, score in zip(docs, metas, scores):
                 scored_chunks.append({
-                    "text": doc,
+                    "text": meta.get("parent_text", doc),
                     "source": meta.get("source", "Unknown"),
                     "page": meta.get("page", 1),
                     "tape": meta.get("tape", "Unknown"),
@@ -156,7 +156,7 @@ class CassettePlayer:
             distances = dists[0] if dists else [0.0] * len(docs)
             for doc, meta, dist in zip(docs, metas, distances):
                 scored_chunks.append({
-                    "text": doc,
+                    "text": meta.get("parent_text", doc),
                     "source": meta.get("source", "Unknown"),
                     "page": meta.get("page", 1),
                     "tape": meta.get("tape", "Unknown"),
@@ -165,7 +165,14 @@ class CassettePlayer:
             # ChromaDB already returns them sorted by distance, but we sort to be absolutely sure
             scored_chunks.sort(key=lambda x: x["rerank_score"], reverse=True)
         
-        # Keep only the precise top_k chunks globally
-        formatted_results = scored_chunks[:top_k]
+        # Deduplicate chunks based on text to prevent returning the same parent multiple times
+        seen_texts = set()
+        formatted_results = []
+        for chunk in scored_chunks:
+            if chunk["text"] not in seen_texts:
+                seen_texts.add(chunk["text"])
+                formatted_results.append(chunk)
+                if len(formatted_results) >= top_k:
+                    break
             
         return formatted_results

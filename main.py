@@ -134,6 +134,7 @@ def main():
     # Advanced Retrieval
     parser.add_argument("--omni", action="store_true", help="Omni-Search: Search across ALL tapes simultaneously")
     parser.add_argument("--fast", action="store_true", help="Disable Neural Re-Ranker for instant retrieval on CPU")
+    parser.add_argument("--hyde", action="store_true", help="Enable HyDE (Hypothetical Document Embeddings) for smarter semantic retrieval")
     parser.add_argument("--top-k", type=int, default=config.get("retrieval", "top_k", 5), help="Number of context chunks to retrieve and send to the LLM")
     parser.add_argument("--max-tokens", type=int, default=config.get("synthesis", "max_tokens", 8192), help="Maximum prompt token window")
     parser.add_argument("--chunk-size", type=int, default=config.get("ingestion", "chunk_size", 1000), help="Chunk size for document parsing")
@@ -278,7 +279,14 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\n[dim]Ejecting tape. Goodbye![/dim]")
         sys.exit(0)
-"__main__":
+: "assistant", "content": answer})
+                
+            except ValueError as e:
+                logger.error(f"Configuration or input error: {e}")
+            except Exception as e:
+                logger.error(f"Unexpected error during operation: {e}", exc_info=True)
+
+if __name__ == "__main__":
     try:
         main()
     except KeyboardInterrupt:

@@ -21,10 +21,17 @@ class CassetteRecorder:
     ):
         # Lazy load heavy ML/Parsing dependencies to fix cold-start times
         from langchain_text_splitters import MarkdownTextSplitter
-        self.text_splitter = MarkdownTextSplitter(
+        
+        # Parent-Child Chunking Strategy
+        self.parent_splitter = MarkdownTextSplitter(
             chunk_size=chunk_size, 
             chunk_overlap=chunk_overlap
         )
+        self.child_splitter = MarkdownTextSplitter(
+            chunk_size=int(chunk_size / 4), 
+            chunk_overlap=int(chunk_overlap / 2)
+        )
+        
         self.collection_name = "cassette_master"
 
     def _sanitize_name(self, name: str) -> str:
@@ -76,7 +83,7 @@ class CassetteRecorder:
             os.replace(tmp_path, file_path)
 
     def _process_file(self, file_name: str, file_path: Path, tape_name: str) -> dict:
-        """Extracts text, parses Markdown/PDF, and splits into chunks."""
+        """Extracts text, parses Markdown/PDF, and splits into Parent/Child chunks."""
         ext = file_path.suffix.lower()
         doc_parts = self._load_pdf(file_path) if ext == ".pdf" else self._load_text(file_path)
         
@@ -86,17 +93,22 @@ class CassetteRecorder:
 
         global_chunk_counter = 0
         for part in doc_parts:
-            file_chunks = self.text_splitter.split_text(part["text"])
-            for chunk in file_chunks:
-                chunk_id = f"{tape_name}-{file_name}-c{global_chunk_counter}"
-                result["ids"].append(chunk_id)
-                result["documents"].append(chunk)
-                result["metadatas"].append({
-                    "source": part["source"],
-                    "page": part["page"],
-                    "tape": tape_name
-                })
-                global_chunk_counter += 1
+            parent_chunks = self.parent_splitter.split_text(part["text"])
+            for parent_text in parent_chunks:
+                child_chunks = self.child_splitter.split_text(parent_text)
+                for chunk in child_chunks:
+                    chunk_id = f"{tape_name}-{file_name}-c{global_chunk_counter}"
+                    result["ids"].append(chunk_id)
+                    # Embed the small child chunk for high-accuracy retrieval
+                    result["documents"].append(chunk)
+                    result["metadatas"].append({
+                        "source": part["source"],
+                        "page": part["page"],
+                        "tape": tape_name,
+                        # Store the full parent text to give the LLM maximum context
+                        "parent_text": parent_text
+                    })
+                    global_chunk_counter += 1
         return result
 
     def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path) -> None:

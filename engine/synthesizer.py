@@ -146,6 +146,23 @@ class CassetteSynthesizer:
             logger.error(f"Unexpected error during query rewriting: {e}")
             return query
 
+    def generate_hyde(self, query: str) -> str:
+        """Generates a hypothetical document to improve vector retrieval accuracy (HyDE)."""
+        if not self.client:
+            return query
+            
+        sys_prompt = "You are an expert providing information. Write a short, hypothetical, factual-sounding passage that answers the user's question. Do not explain yourself, do not ask for clarification, and do not say you don't know. Just provide the raw hypothetical text."
+        prompt_text = f"Question: {query}\n\nHypothetical Passage:"
+        
+        try:
+            hyde_doc = self._execute_rewrite_query(sys_prompt, prompt_text)
+            logger.debug(f"Generated HyDE Document: {hyde_doc}")
+            # We append the original query to the generated document to preserve the exact keywords during retrieval
+            return f"{query}\n{hyde_doc}"
+        except Exception as e:
+            logger.error(f"Error generating HyDE: {e}")
+            return query
+
     def _build_prompt(self, query: str, context_chunks: List[dict]) -> str:
         formatted_chunks = []
         for chunk in context_chunks:
