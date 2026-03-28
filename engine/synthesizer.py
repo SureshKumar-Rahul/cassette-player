@@ -87,9 +87,10 @@ class CassetteSynthesizer:
         print(f"[+] Securely saved to {self.global_config_file}")
         return key
 
-    def generate_answer(self, query: str, context_chunks: List[str]) -> str:
+    def generate_answer(self, query: str, context_chunks: List[dict]) -> str:
         """
         Generates a response using the provided query and retrieved context via the chosen engine.
+        Now includes provenance (source and page) to prevent hallucinations.
         """
         if self.engine == "gemini" and not self.client:
             return "[!] Synthesizer not properly initialized for Gemini."
@@ -97,12 +98,20 @@ class CassetteSynthesizer:
         if not context_chunks:
             return "No relevant context found to answer the query."
 
-        context_text = "\n\n---\n\n".join(context_chunks)
+        # Format context chunks with their metadata
+        formatted_chunks = []
+        for chunk in context_chunks:
+            source_info = f"[Source: {chunk.get('source', 'Unknown')} | Page: {chunk.get('page', 1)}]"
+            formatted_chunks.append(f"{source_info}\n{chunk.get('text', '')}")
+
+        context_text = "\n\n---\n\n".join(formatted_chunks)
+        
         prompt = f"""
 You are an AI assistant for the Cassette AI system. 
 Use the following pieces of context to answer the user's question. 
 If the answer is not in the context, say that you don't know based on the provided data.
-Keep your answer concise and helpful.
+Keep your answer concise and helpful. 
+ALWAYS cite the source and page number in your answer using the provided tags (e.g., [Source: file.pdf | Page: 1]).
 
 --- CONTEXT ---
 {context_text}

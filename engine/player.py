@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Tuple, Dict, Any
 import numpy as np
 from sentence_transformers import SentenceTransformer
 import faiss
@@ -9,6 +9,7 @@ import re
 class CassettePlayer:
     """
     Handles playback (retrieval) securely using FAISS and SQLite for O(1) memory footprint.
+    Now supports retrieving provenance metadata (source file, page).
     """
     def __init__(self, model_name: str = 'all-MiniLM-L6-v2'):
         self.model = SentenceTransformer(model_name)
@@ -31,16 +32,14 @@ class CassettePlayer:
         db_path = input_dir / f"{name}.db"
 
         if not cassette_path.exists() or not db_path.exists():
-            # Fallback for old .json cassettes could be implemented here, 
-            # but for a hard refactor we enforce the new .db standard.
             raise FileNotFoundError(f"Cassette files (.faiss or .db) for '{name}' not found in {input_dir}")
 
         self.index = faiss.read_index(str(cassette_path)) # type: ignore
         self.db_path = db_path
         self.loaded_cassette = name
 
-    def _fetch_chunks_from_db(self, indices: np.ndarray) -> List[str]:
-        """Fetches exact chunks from SQLite using FAISS IDs."""
+    def _fetch_chunks_from_db(self, indices: np.ndarray) -> List[Dict[str, Any]]:
+        """Fetches exact chunks and their metadata from SQLite using FAISS IDs."""
         if not self.db_path:
             return []
 
@@ -49,21 +48,26 @@ class CassettePlayer:
         if not valid_indices:
             return []
 
-        # Connect and fetch just the required chunks
         conn = sqlite3.connect(str(self.db_path))
         cursor = conn.cursor()
         
-        # Create SQL query with correct number of placeholders
         placeholders = ','.join('?' * len(valid_indices))
-        query = f"SELECT id, text FROM chunks WHERE id IN ({placeholders})"
+        query = f"SELECT id, text, source, page FROM chunks WHERE id IN ({placeholders})"
         
-        cursor.execute(query, valid_indices)
-        results = cursor.fetchall()
+        # Backwards compatibility check for older schema (V1 tapes)
+        try:
+            cursor.execute(query, valid_indices)
+            results = cursor.fetchall()
+        except sqlite3.OperationalError:
+            # Fallback for old schema
+            query_old = f"SELECT id, text FROM chunks WHERE id IN ({placeholders})"
+            cursor.execute(query_old, valid_indices)
+            results = [(row[0], row[1], "Unknown Source", 1) for row in cursor.fetchall()]
+            
         conn.close()
 
         # Reorder results to match the original FAISS distance ranking
-        # Create a dictionary mapping id to text for O(1) lookups
-        chunk_map = {row[0]: row[1] for row in results}
+        chunk_map = {row[0]: {"text": row[1], "source": row[2], "page": row[3]} for row in results}
         
         ordered_chunks = []
         for idx in valid_indices:
@@ -72,9 +76,9 @@ class CassettePlayer:
                 
         return ordered_chunks
 
-    def play(self, query: str, top_k: int = 3) -> List[Tuple[str, float]]:
+    def play(self, query: str, top_k: int = 3) -> List[Dict[str, Any]]:
         """
-        Searches the index and fetches metadata instantly from disk.
+        Searches the index and fetches text + provenance instantly from disk.
         """
         if self.index is None or not self.db_path:
             raise ValueError("[!] No cassette inserted. Please insert a cassette first.")
@@ -89,7 +93,8 @@ class CassettePlayer:
         matched_chunks = self._fetch_chunks_from_db(indices[0])
         
         results = []
-        for chunk, dist in zip(matched_chunks, distances[0]):
-            results.append((chunk, float(dist)))
+        for chunk_data, dist in zip(matched_chunks, distances[0]):
+            chunk_data["distance"] = float(dist)
+            results.append(chunk_data)
                 
         return results

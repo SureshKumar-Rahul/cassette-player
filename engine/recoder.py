@@ -2,7 +2,7 @@ import faiss
 import sqlite3
 import re
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 import numpy as np
 from sentence_transformers import SentenceTransformer
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -27,40 +27,64 @@ class CassetteRecorder:
         )
         self.index: Optional[faiss.Index] = None
         self.chunks: List[str] = []
+        self.metadata: List[Dict[str, Any]] = [] # Store provenance
 
-    def _load_pdf(self, file_path: Path) -> str:
+    def _load_pdf(self, file_path: Path) -> List[Dict[str, Any]]:
+        """Extracts text and page numbers from a PDF."""
+        pages_data = []
         try:
             reader = PdfReader(file_path)
-            return "\n".join([page.extract_text() for page in reader.pages])
+            for i, page in enumerate(reader.pages):
+                text = page.extract_text()
+                if text.strip():
+                    pages_data.append({"text": text, "source": file_path.name, "page": i + 1})
+            return pages_data
         except Exception as e:
             print(f"[!] Error loading PDF {file_path.name}: {e}")
-            return ""
+            return []
 
-    def _load_text(self, file_path: Path) -> str:
+    def _load_text(self, file_path: Path) -> List[Dict[str, Any]]:
+        """Extracts text from a plain text or markdown file."""
         try:
-            return file_path.read_text(encoding='utf-8')
+            text = file_path.read_text(encoding='utf-8')
+            if text.strip():
+                 return [{"text": text, "source": file_path.name, "page": 1}]
+            return []
         except Exception as e:
             print(f"[!] Error loading text file {file_path.name}: {e}")
-            return ""
+            return []
 
     def record_directory(self, data_path: Path) -> None:
         if not data_path.exists():
             raise FileNotFoundError(f"Data path {data_path} does not exist.")
 
         all_text_chunks = []
+        all_metadata = []
         extensions = [".txt", ".md", ".pdf"]
         
         for ext in extensions:
             for file_path in data_path.glob(f"*{ext}"):
-                content = self._load_pdf(file_path) if ext == ".pdf" else self._load_text(file_path)
-                if content.strip():
-                    file_chunks = self.text_splitter.split_text(content)
+                
+                # Load document structure (text + metadata)
+                doc_parts = self._load_pdf(file_path) if ext == ".pdf" else self._load_text(file_path)
+                
+                for part in doc_parts:
+                    # Split the text of this specific part/page
+                    file_chunks = self.text_splitter.split_text(part["text"])
                     all_text_chunks.extend(file_chunks)
+                    
+                    # Duplicate the metadata for every chunk generated from this part
+                    for _ in file_chunks:
+                        all_metadata.append({
+                            "source": part["source"],
+                            "page": part["page"]
+                        })
 
         if not all_text_chunks:
             raise ValueError("[!] No documents found to index.")
 
         self.chunks = all_text_chunks
+        self.metadata = all_metadata
         self._build_index()
 
     def _build_index(self) -> None:
@@ -76,7 +100,7 @@ class CassetteRecorder:
 
     def save_cassette(self, name: str, output_dir: Path) -> None:
         """
-        Persists the index securely. FAISS stores vectors, SQLite stores the text.
+        Persists the index securely. FAISS stores vectors, SQLite stores text and metadata.
         """
         index = self.index
         if index is None or not self.chunks:
@@ -92,24 +116,28 @@ class CassetteRecorder:
         faiss.write_index(index, str(cassette_path)) # type: ignore
 
         # Save Metadata to SQLite
-        # Using FAISS ID (0-indexed) directly mapped to SQLite row ID (0-indexed)
         conn = sqlite3.connect(str(db_path))
         cursor = conn.cursor()
         
+        # Upgraded Schema to include Provenance
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS chunks (
                 id INTEGER PRIMARY KEY,
-                text TEXT NOT NULL
+                text TEXT NOT NULL,
+                source TEXT NOT NULL,
+                page INTEGER NOT NULL
             )
         ''')
         
-        # Clear existing data if overwriting the tape
         cursor.execute('DELETE FROM chunks')
         
-        # Insert all chunks. FAISS indices are implicit [0, 1, 2...]
-        # We explicitly set the ID to match the FAISS index.
-        data_to_insert = [(i, chunk) for i, chunk in enumerate(self.chunks)]
-        cursor.executemany('INSERT INTO chunks (id, text) VALUES (?, ?)', data_to_insert)
+        # Insert all chunks and their metadata
+        data_to_insert = [
+            (i, chunk, meta["source"], meta["page"]) 
+            for i, (chunk, meta) in enumerate(zip(self.chunks, self.metadata))
+        ]
+        
+        cursor.executemany('INSERT INTO chunks (id, text, source, page) VALUES (?, ?, ?, ?)', data_to_insert)
         
         conn.commit()
         conn.close()

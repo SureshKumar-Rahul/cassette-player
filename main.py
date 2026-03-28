@@ -86,13 +86,12 @@ def main():
                 break
 
             try:
-                # Step 1: Retrieval
+                # Step 1: Retrieval (Now includes metadata)
                 results = player.play(query, top_k=3)
-                context_chunks = [chunk for chunk, score in results]
                 
                 # Step 2: Generation
                 with console.status(f"[bold blue]Synthesizing answer via {engine.capitalize()}...[/bold blue]", spinner="aesthetic"):
-                    answer = synthesizer.generate_answer(query, context_chunks)
+                    answer = synthesizer.generate_answer(query, results)
                 
                 # Render the answer as beautiful Markdown
                 console.print(Panel(Markdown(answer), title="[bold green]Cassette AI Response[/bold green]", border_style="green", expand=False))
