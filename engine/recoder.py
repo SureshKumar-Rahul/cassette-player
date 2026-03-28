@@ -68,6 +68,28 @@ class CassetteRecorder:
             json.dump(state, f, indent=4)
         os.replace(tmp_path, file_path)
 
+    def _process_file(self, file_name: str, file_path: Path, tape_name: str) -> dict:
+        """Extracts text, parses Markdown/PDF, and splits into chunks."""
+        ext = file_path.suffix.lower()
+        doc_parts = self._load_pdf(file_path) if ext == ".pdf" else self._load_text(file_path)
+        
+        result = {"file_name": file_name, "ids": [], "documents": [], "metadatas": []}
+        if not doc_parts:
+            return result
+
+        for part in doc_parts:
+            file_chunks = self.text_splitter.split_text(part["text"])
+            for chunk_idx, chunk in enumerate(file_chunks):
+                chunk_id = f"{tape_name}-{file_name}-p{part['page']}-c{chunk_idx}"
+                result["ids"].append(chunk_id)
+                result["documents"].append(chunk)
+                result["metadatas"].append({
+                    "source": part["source"],
+                    "page": part["page"],
+                    "tape": tape_name
+                })
+        return result
+
     def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path) -> None:
         if not data_path.exists():
             raise FileNotFoundError(f"Data path {data_path} does not exist.")
@@ -110,7 +132,8 @@ class CassetteRecorder:
             pruned_files += 1
             self._save_state_atomically(state, state_file)
 
-        # 3. Process New or Modified Files
+        # 3. Queue New or Modified Files
+        files_to_process = []
         for file_name, file_path in disk_files.items():
             file_hash = self._calculate_hash(file_path)
             
@@ -123,41 +146,36 @@ class CassetteRecorder:
                 print(f"[*] True Sync: File '{file_name}' was modified. Pruning old chunks...")
                 collection.delete(where={"$and": [{"source": file_name}, {"tape": tape_name}]})
 
-            print(f"[*] Indexing new/modified document: {file_name}...")
-            ext = file_path.suffix.lower()
-            doc_parts = self._load_pdf(file_path) if ext == ".pdf" else self._load_text(file_path)
-            
-            if not doc_parts:
-                state[file_name] = file_hash 
-                self._save_state_atomically(state, state_file)
-                continue
+            files_to_process.append((file_name, file_path, file_hash))
 
-            ids = []
-            documents = []
-            metadatas = []
-            
-            for part in doc_parts:
-                file_chunks = self.text_splitter.split_text(part["text"])
+        import concurrent.futures
+        
+        if files_to_process:
+            print(f"[*] Parsing {len(files_to_process)} new/modified documents in parallel...")
+            with concurrent.futures.ThreadPoolExecutor() as executor:
+                future_to_file = {
+                    executor.submit(self._process_file, file_name, file_path, tape_name): (file_name, file_hash)
+                    for file_name, file_path, file_hash in files_to_process
+                }
                 
-                for chunk_idx, chunk in enumerate(file_chunks):
-                    # Deterministic ID combining tape, file, page, chunk
-                    chunk_id = f"{tape_name}-{file_name}-p{part['page']}-c{chunk_idx}"
-                    ids.append(chunk_id)
-                    documents.append(chunk)
-                    metadatas.append({
-                        "source": part["source"],
-                        "page": part["page"],
-                        "tape": tape_name # V3: Tape is now metadata, enabling Omni-Search
-                    })
-            
-            if ids:
-                collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
-                files_processed += 1
-                total_chunks += len(ids)
-            
-            # 4. Save State Incrementally (Atomic Write prevents Ctrl+C corruption)
-            state[file_name] = file_hash
-            self._save_state_atomically(state, state_file)
+                for future in concurrent.futures.as_completed(future_to_file):
+                    file_name, file_hash = future_to_file[future]
+                    try:
+                        result = future.result()
+                        if result["ids"]:
+                            collection.upsert(
+                                ids=result["ids"], 
+                                documents=result["documents"], 
+                                metadatas=result["metadatas"]
+                            )
+                            files_processed += 1
+                            total_chunks += len(result["ids"])
+                            
+                        # 4. Save State Incrementally (Atomic Write prevents Ctrl+C corruption)
+                        state[file_name] = file_hash
+                        self._save_state_atomically(state, state_file)
+                    except Exception as e:
+                        print(f"[!] Error processing {file_name}: {e}")
 
         if files_processed == 0 and pruned_files == 0:
             print("[*] No documents found to index or prune. Tape is perfectly synced.")

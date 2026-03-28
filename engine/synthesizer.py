@@ -86,6 +86,41 @@ class CassetteSynthesizer:
             api_key = self._ensure_api_key(key_name)
             self.client = OpenAI(base_url=self.api_base, api_key=api_key)
 
+    def rewrite_query(self, query: str, chat_history: List[Dict[str, str]]) -> str:
+        """Rewrites a follow-up query to be standalone based on the chat history."""
+        if not self.client or not chat_history:
+            return query
+            
+        history_text = ""
+        for msg in chat_history[-3:]:
+            role = "User" if msg["role"] == "user" else "Assistant"
+            history_text += f"{role}: {msg['content']}\n"
+            
+        sys_prompt = "You are a helpful assistant. Rewrite the user's final question to be a standalone search query, incorporating relevant context from the chat history. Do not answer the question, just provide the rewritten query."
+        prompt_text = f"Chat History:\n{history_text}\nFinal Question: {query}\n\nRewritten Query:"
+        
+        try:
+            if self.provider == "anthropic":
+                response = self.client.messages.create(
+                    model=self.model_name,
+                    max_tokens=100,
+                    system=sys_prompt,
+                    messages=[{"role": "user", "content": prompt_text}]
+                )
+                return response.content[0].text.strip()
+            else:
+                response = self.client.chat.completions.create(
+                    model=self.model_name,
+                    messages=[
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": prompt_text}
+                    ],
+                    temperature=0.0
+                )
+                return response.choices[0].message.content.strip()
+        except Exception:
+            return query
+
     def _build_prompt(self, query: str, context_chunks: List[dict]) -> str:
         formatted_chunks = []
         for chunk in context_chunks:

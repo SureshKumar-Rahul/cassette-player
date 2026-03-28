@@ -107,6 +107,8 @@ def main():
     parser.add_argument("--omni", action="store_true", help="Omni-Search: Search across ALL tapes simultaneously")
     parser.add_argument("--top-k", type=int, default=5, help="Number of context chunks to retrieve and send to the LLM")
     parser.add_argument("--max-tokens", type=int, default=8192, help="Maximum prompt token window (default 8192)")
+    parser.add_argument("--chunk-size", type=int, default=1000, help="Chunk size for document parsing")
+    parser.add_argument("--chunk-overlap", type=int, default=100, help="Chunk overlap for document parsing")
 
     # Visibility commands
     parser.add_argument("--list", action="store_true", help="List all available tapes in the library")
@@ -199,10 +201,18 @@ def main():
                 break
 
             try:
-                # Step 1: Retrieval (Now includes Omni-Search and Re-Ranking)
-                results = player.play(query, top_k=args.top_k, omni=args.omni)
+                # Step 1: Conversational Query Rewriting
+                search_query = query
+                if chat_history:
+                    with console.status(f"[bold blue]Rewriting query for context...[/bold blue]", spinner="aesthetic"):
+                        search_query = synthesizer.rewrite_query(query, chat_history)
+                        if search_query != query:
+                            console.print(f"[dim]Search Query: {search_query}[/dim]")
+
+                # Step 2: Retrieval (Now includes Omni-Search and Re-Ranking)
+                results = player.play(search_query, top_k=args.top_k, omni=args.omni)
                 
-                # Step 2: Generation (With conversational memory and dynamic token limits)
+                # Step 3: Generation (With conversational memory and dynamic token limits)
                 with console.status(f"[bold blue]Synthesizing answer...[/bold blue]", spinner="aesthetic"):
                     answer = synthesizer.generate_answer(query, results, chat_history, max_tokens=args.max_tokens)
                 
