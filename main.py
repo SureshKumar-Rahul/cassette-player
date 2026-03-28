@@ -80,8 +80,10 @@ def handle_list_tapes(cassette_dir: Path):
             table.add_row(tape_name, str(count))
             
         console.print(table)
+    except OSError as e:
+        logger.error(f"Disk or IO Error reading tape library: {e}")
     except Exception as e:
-        logger.error(f"Error reading tape library: {e}")
+        logger.error(f"Unexpected error reading tape library: {e}", exc_info=True)
 
 def handle_inspect_tape(tape_name: str, cassette_dir: Path):
     import chromadb
@@ -224,8 +226,14 @@ def main():
                 logger.info("🌍 Omni-Search Enabled! Searching across ALL tapes.")
             else:
                 logger.info(f"✔ Loaded '{tape_name}' into Player.")
+        except FileNotFoundError as e:
+            logger.error(f"Tape not found: {e}\nHint: Try running with --record to create it first.")
+            return
+        except ValueError as e:
+            logger.error(f"Invalid configuration: {e}")
+            return
         except Exception as e:
-            logger.error(f"Failed to load unified database: {e}\nHint: Try running with --record to create it first.")
+            logger.error(f"Unexpected error loading database: {e}", exc_info=True)
             return
         
         with console.status(f"[bold blue]Warming up {provider.capitalize()} engine...[/bold blue]"):
@@ -259,10 +267,18 @@ def main():
                 chat_history.append({"role": "user", "content": query})
                 chat_history.append({"role": "assistant", "content": answer})
                 
+            except ValueError as e:
+                logger.error(f"Configuration or input error: {e}")
             except Exception as e:
-                logger.error(f"Operation failed: {e}")
+                logger.error(f"Unexpected error during operation: {e}", exc_info=True)
 
 if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n[dim]Ejecting tape. Goodbye![/dim]")
+        sys.exit(0)
+"__main__":
     try:
         main()
     except KeyboardInterrupt:
