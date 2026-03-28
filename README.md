@@ -58,7 +58,7 @@ echo "Cassette AI uses hot-swappable FAISS memory components." > raw_data/sample
 You can run the full interactive RAG pipeline in default auto-mode:
 
 ```bash
-uv run main.py
+cassette
 ```
 
 **First Run Experience:**
@@ -71,18 +71,21 @@ Cassette AI provides flexible CLI arguments to manage multiple document sets and
 
 ```bash
 # Record a new tape from a specific directory
-uv run main.py --record --data-dir my_research --tape science_tape
+cassette --record --data-dir my_research --tape science_tape
 
 # Play (chat with) an existing tape
-uv run main.py --play --tape science_tape
+cassette --play --tape science_tape
 
 # Auto-mode with a specific tape and directory
-uv run main.py --data-dir ./finance_pdfs --tape finance
+cassette --data-dir ./finance_pdfs --tape finance
 
-# Use Google Gemini (Cloud) instead of the default local Ollama
-uv run main.py --cloud
-# Specify a different local model (default is llama3)
-uv run main.py --model mistral
+# View your database
+cassette --list                                # See all available tapes and their sizes
+cassette --inspect --tape science_tape         # See exactly which files are indexed inside
+
+# Engine Overrides
+cassette --cloud                               # Use Google Gemini (Cloud) instead of local Ollama
+cassette --model mistral                       # Specify a different local Ollama model
 ```
 
 ## 🔐 Security & Privacy
