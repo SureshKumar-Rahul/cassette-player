@@ -144,6 +144,9 @@ def main():
     parser.add_argument("--list", action="store_true", help="List all available tapes in the library")
     parser.add_argument("--inspect", action="store_true", help="Inspect a specific tape to see which files are indexed")
 
+    # Evaluation
+    parser.add_argument("--evaluate", type=str, metavar="FILE.json", help="Run a scientific RAGAS evaluation using the specified JSON test set")
+
     # Universal Engine configuration arguments
     default_provider = config.get("synthesis", "provider", "ollama")
     parser.add_argument("--provider", type=str, default=default_provider, help=f"Provider (ollama, openai, anthropic, groq, gemini) [Default: {default_provider}]")
@@ -197,10 +200,26 @@ def main():
         elif provider == "gemini":
             api_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
-    is_auto_mode = not args.record and not args.play and not args.list and not args.inspect
+    is_auto_mode = not args.record and not args.play and not args.list and not args.inspect and not args.evaluate
     if is_auto_mode:
         args.record = True
         args.play = True
+
+    if args.evaluate:
+        from engine.evaluator import CassetteEvaluator
+        from engine.player import CassettePlayer
+        from engine.synthesizer import CassetteSynthesizer
+        
+        eval_file = Path(args.evaluate)
+        
+        with console.status("[bold blue]Loading Retrieval and Synthesis Engines for Evaluation...[/bold blue]"):
+            player = CassettePlayer(use_reranker=not args.fast)
+            player.insert_cassette(tape_name, cassette_dir)
+            synthesizer = CassetteSynthesizer(provider=provider, model_name=model_name, api_base=api_base)
+            evaluator = CassetteEvaluator(provider=provider, model_name=model_name, api_base=api_base)
+            
+        evaluator.run_evaluation(eval_file, player, synthesizer)
+        return
 
     if args.record:
         # Lazy load engine modules
