@@ -1,3 +1,4 @@
+import os
 import re
 import json
 import hashlib
@@ -9,20 +10,19 @@ import pymupdf4llm
 
 class CassetteRecorder:
     """
-    Handles the ingestion, chunking, and indexing of raw data into ChromaDB.
-    Supports True Sync (Pruning deleted files), Upserts (Living Documents), 
-    and Intelligent Parsing (Markdown formatting for PDFs).
+    Handles ingestion into a Unified Omni-Collection (V3 Architecture).
+    Supports Atomic State Saves, True Sync, and Markdown Parsing.
     """
     def __init__(
         self, 
         chunk_size: int = 1000, 
         chunk_overlap: int = 100
     ):
-        # We now use an explicit MarkdownTextSplitter to respect headers and tables
         self.text_splitter = MarkdownTextSplitter(
             chunk_size=chunk_size, 
             chunk_overlap=chunk_overlap
         )
+        self.collection_name = "cassette_master"
 
     def _sanitize_name(self, name: str) -> str:
         if not re.match(r"^[a-zA-Z0-9_-]+$", name):
@@ -30,7 +30,6 @@ class CassetteRecorder:
         return name
 
     def _calculate_hash(self, file_path: Path) -> str:
-        """Calculates MD5 hash of a file."""
         hasher = hashlib.md5()
         with open(file_path, 'rb') as f:
             buf = f.read(65536)
@@ -40,7 +39,6 @@ class CassetteRecorder:
         return hasher.hexdigest()
 
     def _load_pdf(self, file_path: Path) -> List[Dict[str, Any]]:
-        """Intelligently converts PDF to Markdown, preserving tables and structure."""
         pages_data = []
         try:
             chunks = pymupdf4llm.to_markdown(str(file_path), page_chunks=True)
@@ -55,7 +53,6 @@ class CassetteRecorder:
             return []
 
     def _load_text(self, file_path: Path) -> List[Dict[str, Any]]:
-        """Loads plain text or Markdown directly."""
         try:
             text = file_path.read_text(encoding='utf-8')
             if text and text.strip():
@@ -65,6 +62,12 @@ class CassetteRecorder:
             print(f"[!] Error loading text file {file_path.name}: {e}")
             return []
 
+    def _save_state_atomically(self, state: dict, file_path: Path):
+        tmp_path = file_path.with_suffix(".tmp")
+        with open(tmp_path, 'w', encoding='utf-8') as f:
+            json.dump(state, f, indent=4)
+        os.replace(tmp_path, file_path)
+
     def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path) -> None:
         if not data_path.exists():
             raise FileNotFoundError(f"Data path {data_path} does not exist.")
@@ -72,7 +75,7 @@ class CassetteRecorder:
         tape_name = self._sanitize_name(tape_name)
         storage_dir.mkdir(parents=True, exist_ok=True)
         
-        # Load State File (Solves OOM Metadata fetching crash)
+        # Load State File per-tape
         state_file = storage_dir / f"{tape_name}_state.json"
         state = {}
         if state_file.exists():
@@ -83,7 +86,8 @@ class CassetteRecorder:
                 pass
                 
         client = chromadb.PersistentClient(path=str(storage_dir))
-        collection = client.get_or_create_collection(name=tape_name)
+        # V3: Unified Omni-Collection
+        collection = client.get_or_create_collection(name=self.collection_name)
 
         extensions = [".txt", ".md", ".pdf"]
         files_processed = 0
@@ -96,13 +100,15 @@ class CassetteRecorder:
             for file_path in data_path.glob(f"*{ext}"):
                 disk_files[file_path.name] = file_path
 
-        # 2. Prune Deleted Files (True Sync without OOM)
+        # 2. Prune Deleted Files (True Sync)
         deleted_files = [f for f in state.keys() if f not in disk_files]
         for deleted_file in deleted_files:
-            print(f"[!] True Sync: File '{deleted_file}' deleted from disk. Pruning from DB...")
-            collection.delete(where={"source": deleted_file})
+            print(f"[!] True Sync: File '{deleted_file}' deleted from disk. Pruning from unified DB...")
+            # We must filter by source AND tape to be safe
+            collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
             del state[deleted_file]
             pruned_files += 1
+            self._save_state_atomically(state, state_file)
 
         # 3. Process New or Modified Files
         for file_name, file_path in disk_files.items():
@@ -112,17 +118,18 @@ class CassetteRecorder:
             if state.get(file_name) == file_hash:
                 continue
 
-            # If modified (hash changed), we must explicitly delete old chunks first to prevent ghost data!
+            # If modified, purge old chunks explicitly
             if file_name in state:
                 print(f"[*] True Sync: File '{file_name}' was modified. Pruning old chunks...")
-                collection.delete(where={"source": file_name})
+                collection.delete(where={"$and": [{"source": file_name}, {"tape": tape_name}]})
 
             print(f"[*] Indexing new/modified document: {file_name}...")
             ext = file_path.suffix.lower()
             doc_parts = self._load_pdf(file_path) if ext == ".pdf" else self._load_text(file_path)
             
             if not doc_parts:
-                state[file_name] = file_hash # Track it so we don't keep trying
+                state[file_name] = file_hash 
+                self._save_state_atomically(state, state_file)
                 continue
 
             ids = []
@@ -133,12 +140,14 @@ class CassetteRecorder:
                 file_chunks = self.text_splitter.split_text(part["text"])
                 
                 for chunk_idx, chunk in enumerate(file_chunks):
-                    chunk_id = f"{file_name}-p{part['page']}-c{chunk_idx}"
+                    # Deterministic ID combining tape, file, page, chunk
+                    chunk_id = f"{tape_name}-{file_name}-p{part['page']}-c{chunk_idx}"
                     ids.append(chunk_id)
                     documents.append(chunk)
                     metadatas.append({
                         "source": part["source"],
-                        "page": part["page"]
+                        "page": part["page"],
+                        "tape": tape_name # V3: Tape is now metadata, enabling Omni-Search
                     })
             
             if ids:
@@ -146,12 +155,9 @@ class CassetteRecorder:
                 files_processed += 1
                 total_chunks += len(ids)
             
-            # Update state with new hash
+            # 4. Save State Incrementally (Atomic Write prevents Ctrl+C corruption)
             state[file_name] = file_hash
-
-        # 4. Save State File
-        with open(state_file, 'w', encoding='utf-8') as f:
-            json.dump(state, f, indent=4)
+            self._save_state_atomically(state, state_file)
 
         if files_processed == 0 and pruned_files == 0:
             print("[*] No documents found to index or prune. Tape is perfectly synced.")

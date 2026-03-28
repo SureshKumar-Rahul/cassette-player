@@ -144,7 +144,7 @@ ALWAYS cite the source and page number in your answer using the provided tags (e
 --- ANSWER ---
 """
 
-    def generate_answer(self, query: str, context_chunks: List[dict], chat_history: Optional[List[Dict[str, str]]] = None) -> str:
+    def generate_answer(self, query: str, context_chunks: List[dict], chat_history: Optional[List[Dict[str, str]]] = None, max_tokens: int = 8192) -> str:
         """
         Generates a response using the provided query and retrieved context via the chosen engine.
         Now includes Dynamic Context Window management using tiktoken.
@@ -157,8 +157,6 @@ ALWAYS cite the source and page number in your answer using the provided tags (e
 
         import tiktoken
         enc = tiktoken.get_encoding("cl100k_base")
-        # Define safe token limits depending on the engine
-        max_tokens = 6000 if self.engine == "gemini" else 4000
         
         current_history = []
         if chat_history:

@@ -76,12 +76,14 @@ cassette --record --data-dir my_research --tape science_tape
 # Play (chat with) an existing tape
 cassette --play --tape science_tape
 
-# Auto-mode with a specific tape and directory
-cassette --data-dir ./finance_pdfs --tape finance
-
 # View your database
 cassette --list                                # See all available tapes and their sizes
 cassette --inspect --tape science_tape         # See exactly which files are indexed inside
+
+# Omni-Search & Advanced Retrieval
+cassette --play --omni                         # Search across EVERY tape simultaneously
+cassette --play --tape science --top-k 10      # Retrieve the top 10 chunks instead of 5
+cassette --play --max-tokens 16000             # Increase the dynamic token limit for massive context
 
 # Engine Overrides
 cassette --cloud                               # Use Google Gemini (Cloud) instead of local Ollama
@@ -97,6 +99,8 @@ cassette --model mistral                       # Specify a different local Ollam
 
 ## ✨ Key Features Implemented
 
+- **Omni-Search (V3 Engine):** Vectors are unified into a single database. Use the `--omni` flag to shatter silos and search across your entire knowledge base instantly.
+- **Dynamic Context Windows:** Automatically uses `tiktoken` to estimate prompt sizes and gracefully truncate old chat history or low-ranked chunks to prevent silent OOM and LLM hallucination errors.
 - **Intelligent Parsing & Chunking:** Uses `pymupdf4llm` to extract complex PDFs (tables, columns) into structured Markdown. LangChain's `MarkdownTextSplitter` respects headers and tables, ensuring structural meaning isn't destroyed during embedding.
 - **True Sync & Upserts:** Edit or delete your documents and re-run. The system automatically detects missing files on your hard drive and prunes their ghost chunks from ChromaDB. Modified files are explicitly overwritten without duplicating data.
 - **Conversational Memory:** Cassette AI maintains a sliding window of your chat history. You can ask follow-up questions and the AI will remember the context.

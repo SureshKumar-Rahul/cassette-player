@@ -3,11 +3,11 @@ import sys
 import argparse
 import chromadb
 from pathlib import Path
+from collections import Counter
 from rich.console import Console
 from rich.panel import Panel
 from rich.markdown import Markdown
 from rich.prompt import Prompt
-from rich.text import Text
 from rich.table import Table
 
 from engine.recoder import CassetteRecorder
@@ -17,51 +17,67 @@ from engine.synthesizer import CassetteSynthesizer
 console = Console()
 
 def handle_list_tapes(cassette_dir: Path):
-    """Lists all available tapes in the ChromaDB storage."""
+    """Lists all available tapes inside the Unified Omni-Collection."""
     if not cassette_dir.exists():
         console.print("[bold yellow]No cassettes directory found. Tape library is empty.[/bold yellow]")
         return
         
     try:
         client = chromadb.PersistentClient(path=str(cassette_dir))
-        collections = client.list_collections()
         
-        if not collections:
+        try:
+            collection = client.get_collection("cassette_master")
+        except Exception:
             console.print("[bold yellow]Tape library is empty.[/bold yellow]")
             return
 
-        table = Table(title="📼 Available Tapes in Library")
+        # Fetch all metadata to group by 'tape'
+        data = collection.get(include=["metadatas"])
+        if not data or not data.get("metadatas"):
+            console.print("[bold yellow]Tape library is empty.[/bold yellow]")
+            return
+            
+        tape_counts = Counter()
+        for meta in data["metadatas"]:
+            if meta and "tape" in meta:
+                tape_counts[meta["tape"]] += 1
+                
+        if not tape_counts:
+            console.print("[bold yellow]No valid tapes found in library.[/bold yellow]")
+            return
+
+        table = Table(title="📼 Available Tapes in Omni-Library")
         table.add_column("Tape Name", style="cyan", no_wrap=True)
         table.add_column("Total Chunks", justify="right", style="green")
 
-        for collection_name in collections:
-            col = client.get_collection(collection_name)
-            table.add_row(collection_name, str(col.count()))
+        for tape_name, count in sorted(tape_counts.items()):
+            table.add_row(tape_name, str(count))
             
         console.print(table)
     except Exception as e:
         console.print(f"[bold red]Error reading tape library: {e}[/bold red]")
 
 def handle_inspect_tape(tape_name: str, cassette_dir: Path):
-    """Inspects a specific tape to show which files are indexed."""
+    """Inspects a specific tape to show which files are indexed inside it."""
     if not cassette_dir.exists():
         console.print("[bold red]Cassette directory not found.[/bold red]")
         return
 
     try:
         client = chromadb.PersistentClient(path=str(cassette_dir))
-        collection = client.get_collection(name=tape_name)
+        collection = client.get_collection(name="cassette_master")
         
-        # Fetch all metadata to find unique sources
-        data = collection.get(include=["metadatas"])
+        # Fetch metadata matching the tape filter
+        data = collection.get(where={"tape": tape_name}, include=["metadatas"])
         sources = set()
+        
         if data and "metadatas" in data and data["metadatas"]:
             for meta in data["metadatas"]:
                 if meta and "source" in meta:
                     sources.add(meta["source"])
         
         if not sources:
-            console.print(f"[bold yellow]Tape '{tape_name}' is empty.[/bold yellow]")
+            console.print(f"[bold yellow]Tape '{tape_name}' is empty or does not exist.[/bold yellow]")
             return
 
         table = Table(title=f"📄 Indexed Files in '{tape_name}'")
@@ -71,21 +87,26 @@ def handle_inspect_tape(tape_name: str, cassette_dir: Path):
             table.add_row(source)
             
         console.print(table)
-        console.print(f"[dim]Total Chunks: {collection.count()}[/dim]")
+        console.print(f"[dim]Total Chunks in Tape: {len(data['metadatas'])}[/dim]")
         
     except ValueError:
-        console.print(f"[bold red]Tape '{tape_name}' does not exist.[/bold red]")
+        console.print(f"[bold red]Omni-Collection does not exist yet.[/bold red]")
     except Exception as e:
         console.print(f"[bold red]Error inspecting tape: {e}[/bold red]")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="📼 Cassette AI: Modular Local RAG System")
+    parser = argparse.ArgumentParser(description="📼 Cassette AI: Modular Local RAG System (V3 Omni-Engine)")
     parser.add_argument("--record", action="store_true", help="Record a new cassette from the data directory")
     parser.add_argument("--play", action="store_true", help="Play (chat with) an existing cassette")
     parser.add_argument("--tape", type=str, default="master_tape", help="Name of the cassette tape to use")
     parser.add_argument("--data-dir", type=str, default="raw_data", help="Directory containing raw documents to index")
     
+    # Advanced Retrieval
+    parser.add_argument("--omni", action="store_true", help="Omni-Search: Search across ALL tapes simultaneously")
+    parser.add_argument("--top-k", type=int, default=5, help="Number of context chunks to retrieve and send to the LLM")
+    parser.add_argument("--max-tokens", type=int, default=8192, help="Maximum prompt token window (default 8192)")
+
     # Visibility commands
     parser.add_argument("--list", action="store_true", help="List all available tapes in the library")
     parser.add_argument("--inspect", action="store_true", help="Inspect a specific tape to see which files are indexed")
@@ -93,7 +114,6 @@ def main():
     # Engine configuration arguments
     parser.add_argument("--cloud", action="store_true", help="Use cloud-based Google Gemini for synthesis instead of local Ollama")
     parser.add_argument("--model", type=str, help="Specific model to use (default: llama3 for local, gemini-2.5-flash for cloud)")
-    parser.add_argument("--top-k", type=int, default=5, help="Number of context chunks to retrieve and send to the LLM")
     
     args = parser.parse_args()
 
@@ -141,9 +161,13 @@ def main():
         player = CassettePlayer()
         try:
             player.insert_cassette(tape_name, cassette_dir)
-            console.print(f"[bold green]✔ Loaded '{tape_name}' into Player.[/bold green]")
+            
+            if args.omni:
+                console.print(f"[bold magenta]🌍 Omni-Search Enabled![/bold magenta] Searching across ALL tapes.")
+            else:
+                console.print(f"[bold green]✔ Loaded '{tape_name}' into Player.[/bold green]")
         except Exception as e:
-            console.print(Panel(f"[bold red]Failed to insert cassette:[/bold red] {e}\n\nHint: Try running with [bold]--record[/bold] to create it first.", border_style="red"))
+            console.print(Panel(f"[bold red]Failed to load unified database:[/bold red] {e}\n\nHint: Try running with [bold]--record[/bold] to create it first.", border_style="red"))
             return
         
         # Initialize the synthesizer with the chosen engine
@@ -156,18 +180,19 @@ def main():
         # User loop
         console.print("\n[bold cyan]Chat session started. Type 'exit' to quit.[/bold cyan]")
         while True:
-            query = Prompt.ask(f"\n[bold magenta]Ask Cassette AI[/bold magenta] (Tape: [yellow]{tape_name}[/yellow])")
+            target_str = "[magenta]Omni-Search[/magenta]" if args.omni else f"[yellow]{tape_name}[/yellow]"
+            query = Prompt.ask(f"\n[bold magenta]Ask Cassette AI[/bold magenta] (Tape: {target_str})")
             if query.lower() in ('exit', 'quit'):
                 console.print("[dim]Ejecting tape. Goodbye![/dim]")
                 break
 
             try:
-                # Step 1: Retrieval (Now includes metadata and uses dynamic top-k)
-                results = player.play(query, top_k=args.top_k)
+                # Step 1: Retrieval (Now includes Omni-Search and Re-Ranking)
+                results = player.play(query, top_k=args.top_k, omni=args.omni)
                 
-                # Step 2: Generation (With conversational memory)
+                # Step 2: Generation (With conversational memory and dynamic token limits)
                 with console.status(f"[bold blue]Synthesizing answer via {engine.capitalize()}...[/bold blue]", spinner="aesthetic"):
-                    answer = synthesizer.generate_answer(query, results, chat_history)
+                    answer = synthesizer.generate_answer(query, results, chat_history, max_tokens=args.max_tokens)
                 
                 # Render the answer as beautiful Markdown
                 console.print(Panel(Markdown(answer), title="[bold green]Cassette AI Response[/bold green]", border_style="green", expand=False))
