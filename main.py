@@ -1,6 +1,8 @@
+import os
 from pathlib import Path
 from engine.recoder import CassetteRecorder
 from engine.player import CassettePlayer
+from engine.synthesizer import CassetteSynthesizer
 
 def main():
     print("[*] Initializing Cassette AI System")
@@ -10,7 +12,6 @@ def main():
     cassette_name = "master_tape"
     
     # 1. Recording Phase (Ingestion)
-    # Check if a cassette already exists; if not, record it.
     if not (cassette_dir / f"{cassette_name}.faiss").exists():
         print("[!] Cassette not found. Starting recording session...")
         recorder = CassetteRecorder()
@@ -23,19 +24,29 @@ def main():
     player = CassettePlayer()
     player.insert_cassette(cassette_name, cassette_dir)
     
-    # Interactive loop or sample queries
-    sample_queries = [
-        "What is the main topic of the provided text?"
-    ]
-    
-    for query in sample_queries:
+    # 3. Synthesis Phase (Generation)
+    synthesizer = CassetteSynthesizer()
+
+    # User loop
+    while True:
+        query = input("\n[?] Ask Cassette AI (or 'exit' to quit): ")
+        if query.lower() == 'exit':
+            break
+
         try:
-            results = player.play(query, top_k=2)
-            print(f"\n--- Search Results for: '{query}' ---")
-            for i, (chunk, score) in enumerate(results, 1):
-                print(f"Track {i} (Distance: {score:.4f}):\n{chunk}\n")
+            # Step 1: Retrieval
+            results = player.play(query, top_k=3)
+            context_chunks = [chunk for chunk, score in results]
+            
+            # Step 2: Generation
+            print("[*] Synthesizing answer...")
+            answer = synthesizer.generate_answer(query, context_chunks)
+            
+            print("\n--- CASSETTE AI ANSWER ---")
+            print(answer)
+            print("--------------------------")
         except Exception as e:
-            print(f"[!] Playback failed: {e}")
+            print(f"[!] Operation failed: {e}")
 
 if __name__ == "__main__":
     main()

@@ -8,3 +8,11 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Cassette AI Data Directories
+cassettes/
+raw_data/
+
+# Secrets and Environment Variables
+.env
+.env.*

@@ -3,11 +3,12 @@ from typing import List, Tuple
 import numpy as np
 from sentence_transformers import SentenceTransformer
 import faiss
-import pickle
+import json
+import re
 
 class CassettePlayer:
     """
-    Handles playback (retrieval/search) of indexed cassettes.
+    Handles playback (retrieval/search) of indexed cassettes securely.
     """
     def __init__(self, model_name: str = 'all-MiniLM-L6-v2'):
         self.model = SentenceTransformer(model_name)
@@ -15,19 +16,30 @@ class CassettePlayer:
         self.chunks: List[str] = []
         self.loaded_cassette: str | None = None
 
+    def _sanitize_name(self, name: str) -> str:
+        """
+        Sanitizes a cassette name to prevent path traversal (e.g. ../../../etc/passwd).
+        Only alphanumeric characters, underscores, and hyphens are allowed.
+        """
+        if not re.match(r"^[a-zA-Z0-9_-]+$", name):
+            raise ValueError(f"Invalid cassette name '{name}'. Use only alphanumeric characters, '_', and '-'.")
+        return name
+
     def insert_cassette(self, name: str, input_dir: Path) -> None:
         """
-        Loads a persisted FAISS index and its metadata for retrieval.
+        Loads a persisted FAISS index and its metadata for retrieval securely.
         """
+        name = self._sanitize_name(name)
+        
         cassette_path = input_dir / f"{name}.faiss"
-        meta_path = input_dir / f"{name}.pkl"
+        meta_path = input_dir / f"{name}.json"
 
         if not cassette_path.exists() or not meta_path.exists():
             raise FileNotFoundError(f"Cassette files for '{name}' not found in {input_dir}")
 
-        self.index = faiss.read_index(str(cassette_path))
-        with open(meta_path, 'rb') as f:
-            self.chunks = pickle.load(f)
+        self.index = faiss.read_index(str(cassette_path))  # type: ignore
+        with open(meta_path, 'r', encoding='utf-8') as f:
+            self.chunks = json.load(f)
         
         self.loaded_cassette = name
         print(f"[+] Inserted cassette '{name}' ({len(self.chunks)} tracks ready for playback).")
