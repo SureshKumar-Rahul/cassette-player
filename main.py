@@ -116,7 +116,7 @@ def main():
 
     # Universal Engine configuration arguments
     parser.add_argument("--provider", type=str, default="ollama", help="Provider (ollama, openai, anthropic, groq, gemini) [Default: ollama]")
-    parser.add_argument("--model", type=str, default="llama3", help="Specific model to use (default: llama3)")
+    parser.add_argument("--model", type=str, help="Specific model to use (defaults depend on provider)")
     parser.add_argument("--api-base", type=str, help="Custom API Base URL (e.g., https://api.groq.com/openai/v1)")
     
     args = parser.parse_args()
@@ -141,6 +141,20 @@ def main():
     console.print(Panel.fit("[bold cyan]📼 Cassette AI Initialized[/bold cyan]", border_style="cyan"))
 
     provider = args.provider.lower()
+    
+    # Set default models if none is provided
+    model_name = args.model
+    if not model_name:
+        if provider == "ollama":
+            model_name = "llama3"
+        elif provider == "gemini":
+            model_name = "gemini-2.5-flash"
+        elif provider == "groq":
+            model_name = "llama3-8b-8192"
+        elif provider == "anthropic":
+            model_name = "claude-3-haiku-20240307"
+        else:
+            model_name = "gpt-4o-mini"
     
     # Set default API bases if none is provided
     api_base = args.api_base
