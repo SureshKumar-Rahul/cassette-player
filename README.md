@@ -68,7 +68,7 @@ uv run main.py
 
 #### 🎛️ Advanced CLI Usage
 
-Cassette AI provides flexible CLI arguments to manage multiple document sets and tapes:
+Cassette AI provides flexible CLI arguments to manage multiple document sets and tapes, as well as offline synthesis:
 
 ```bash
 # Record a new tape from a specific directory
@@ -79,6 +79,11 @@ uv run main.py --play --tape science_tape
 
 # Auto-mode with a specific tape and directory
 uv run main.py --data-dir ./finance_pdfs --tape finance
+
+# 100% Air-Gapped Mode (Local LLM via Ollama)
+uv run main.py --local
+# Specify a different local model (default is llama3)
+uv run main.py --local --model mistral
 ```
 
 ## 🔐 Security & Privacy

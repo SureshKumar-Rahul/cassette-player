@@ -12,6 +12,10 @@ def main():
     parser.add_argument("--tape", type=str, default="master_tape", help="Name of the cassette tape to use")
     parser.add_argument("--data-dir", type=str, default="raw_data", help="Directory containing raw documents to index")
     
+    # Engine configuration arguments
+    parser.add_argument("--local", action="store_true", help="Use local Ollama for synthesis (100% air-gapped)")
+    parser.add_argument("--model", type=str, help="Specific model to use (default: gemini-2.5-flash or llama3 for local)")
+    
     args = parser.parse_args()
 
     print("[*] Initializing Cassette AI System")
@@ -20,6 +24,11 @@ def main():
     data_path = base_dir / args.data_dir
     cassette_dir = base_dir / 'cassettes'
     tape_name = args.tape
+
+    # Determine Engine and Model
+    engine = "ollama" if args.local else "gemini"
+    default_model = "llama3" if args.local else "gemini-2.5-flash"
+    model_name = args.model if args.model else default_model
 
     # If neither record nor play is explicitly passed, default to both (legacy auto-behavior)
     is_auto_mode = not args.record and not args.play
@@ -55,7 +64,8 @@ def main():
             print("    Hint: Try running with --record to create it first.")
             return
         
-        synthesizer = CassetteSynthesizer()
+        # Initialize the synthesizer with the chosen engine
+        synthesizer = CassetteSynthesizer(engine=engine, model_name=model_name)
 
         # User loop
         while True:
@@ -69,7 +79,7 @@ def main():
                 context_chunks = [chunk for chunk, score in results]
                 
                 # Step 2: Generation
-                print("[*] Synthesizing answer...")
+                print(f"[*] Synthesizing answer via {engine.capitalize()}...")
                 answer = synthesizer.generate_answer(query, context_chunks)
                 
                 print("\n--- CASSETTE AI ANSWER ---")

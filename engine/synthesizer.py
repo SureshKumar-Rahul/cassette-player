@@ -1,5 +1,6 @@
 import os
 import getpass
+import requests
 from typing import List, Optional
 from dotenv import load_dotenv, set_key
 from pathlib import Path
@@ -8,19 +9,32 @@ from google import genai
 class CassetteSynthesizer:
     """
     Handles the 'Generation' part of the RAG pipeline.
-    Implements secure, tiered configuration management.
+    Supports Gemini (Cloud) and Ollama (Local) for inference.
     """
-    def __init__(self, model_name: str = "gemini-2.5-flash"):
+    def __init__(self, engine: str = "gemini", model_name: str = "gemini-2.5-flash", ollama_url: str = "http://localhost:11434"):
+        self.engine = engine.lower()
         self.model_name = model_name
+        self.ollama_url = ollama_url
         self.client: Optional[genai.Client] = None
         
-        # Define configuration paths
-        self.local_env = Path('.env')
-        # Follow XDG Standard: ~/.config/cassette-ai/config
-        self.global_config_dir = Path.home() / '.config' / 'cassette-ai'
-        self.global_config_file = self.global_config_dir / 'config'
-        
-        self._ensure_api_key()
+        if self.engine == "gemini":
+            # Define configuration paths
+            self.local_env = Path('.env')
+            self.global_config_dir = Path.home() / '.config' / 'cassette-ai'
+            self.global_config_file = self.global_config_dir / 'config'
+            self._ensure_api_key()
+        elif self.engine == "ollama":
+            print(f"[*] Initializing local Ollama synthesis (Model: {self.model_name})")
+            self._check_ollama()
+
+    def _check_ollama(self):
+        """Validates that Ollama is running and accessible."""
+        try:
+            response = requests.get(self.ollama_url)
+            if response.status_code != 200:
+                print(f"[!] Warning: Ollama returned status {response.status_code} at {self.ollama_url}")
+        except requests.exceptions.ConnectionError:
+            print(f"[!] Error: Could not connect to Ollama at {self.ollama_url}. Is the service running?")
 
     def _ensure_api_key(self):
         """
@@ -52,7 +66,7 @@ class CassetteSynthesizer:
         """
         Guide the user through a secure first-time setup.
         """
-        print("[!] Cassette AI: First-time Setup")
+        print("[!] Cassette AI: First-time Setup (Gemini)")
         print("    No API key found in Environment, .env, or ~/.config/cassette-ai/config")
         print("    ----------------------------------------------------------------------")
         print("    [Privacy Note]: Text retrieved from your local data will be sent to ")
@@ -60,7 +74,7 @@ class CassetteSynthesizer:
         
         key = getpass.getpass("Enter your Gemini API Key (hidden): ").strip()
         if not key:
-            raise ValueError("An API key is required to use the Synthesizer.")
+            raise ValueError("An API key is required to use the Gemini Synthesizer.")
         
         # Default to Global Config for better UX
         self.global_config_dir.mkdir(parents=True, exist_ok=True)
@@ -75,10 +89,10 @@ class CassetteSynthesizer:
 
     def generate_answer(self, query: str, context_chunks: List[str]) -> str:
         """
-        Generates a response using the provided query and retrieved context.
+        Generates a response using the provided query and retrieved context via the chosen engine.
         """
-        if not self.client:
-            return "[!] Synthesizer not properly initialized."
+        if self.engine == "gemini" and not self.client:
+            return "[!] Synthesizer not properly initialized for Gemini."
             
         if not context_chunks:
             return "No relevant context found to answer the query."
@@ -98,11 +112,28 @@ Keep your answer concise and helpful.
 
 --- ANSWER ---
 """
-        try:
-            response = self.client.models.generate_content(
-                model=self.model_name,
-                contents=prompt
-            )
-            return response.text.strip()
-        except Exception as e:
-            return f"[!] Error during synthesis: {str(e)}"
+        
+        if self.engine == "gemini":
+            try:
+                response = self.client.models.generate_content(
+                    model=self.model_name,
+                    contents=prompt
+                )
+                return response.text.strip()
+            except Exception as e:
+                return f"[!] Error during Gemini synthesis: {str(e)}"
+                
+        elif self.engine == "ollama":
+            try:
+                response = requests.post(
+                    f"{self.ollama_url}/api/generate",
+                    json={
+                        "model": self.model_name,
+                        "prompt": prompt,
+                        "stream": False
+                    }
+                )
+                response.raise_for_status()
+                return response.json().get("response", "").strip()
+            except Exception as e:
+                return f"[!] Error during Ollama synthesis: {str(e)}"
