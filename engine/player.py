@@ -27,17 +27,24 @@ class CassettePlayer:
     def _initialize_reranker(self, model_name: str):
         """Initializes the Cross-Encoder and warns if running on a slow CPU."""
         device = "cpu"
+        device_name = "CPU"
+        
         if torch.cuda.is_available():
             device = "cuda"
+            if getattr(torch.version, "hip", None) is not None:
+                device_name = "ROCm (AMD)"
+            else:
+                device_name = "CUDA (NVIDIA)"
         elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
             device = "mps"
+            device_name = "MPS (Apple Silicon)"
             
         if device == "cpu":
-            logger.warning("[!] No GPU detected (CUDA/MPS). Cross-Encoder Re-Ranking will run on CPU.")
+            logger.warning("[!] No GPU detected (CUDA/ROCm/MPS). Cross-Encoder Re-Ranking will run on CPU.")
             logger.warning("    This may cause 5-10 second delays during Omni-Search queries.")
             logger.warning("    Hint: Use the '--fast' flag to disable the neural re-ranker for instant CPU retrieval.")
         else:
-            logger.debug(f"Hardware accelerator detected ({device.upper()}). Re-Ranker initialized.")
+            logger.debug(f"Hardware accelerator detected ({device_name}). Re-Ranker initialized.")
             
         self.reranker = CrossEncoder(model_name, device=device)
 
