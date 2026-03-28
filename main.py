@@ -201,12 +201,12 @@ def main():
         
         # Initialize the synthesizer with the chosen provider
         with console.status(f"[bold blue]Warming up {provider.capitalize()} engine...[/bold blue]"):
-            synthesizer = CassetteSynthesizer(provider=provider, model_name=args.model, api_base=api_base)
+            synthesizer = CassetteSynthesizer(provider=provider, model_name=model_name, api_base=api_base)
 
         chat_history = []
 
         # User loop
-        console.print(f"\n[bold cyan]Chat session started via {provider.capitalize()} ({args.model}). Type 'exit' to quit.[/bold cyan]")
+        console.print(f"\n[bold cyan]Chat session started via {provider.capitalize()} ({model_name}). Type 'exit' to quit.[/bold cyan]")
         while True:
             target_str = "[magenta]Omni-Search[/magenta]" if args.omni else f"[yellow]{tape_name}[/yellow]"
             query = Prompt.ask(f"\n[bold magenta]Ask Cassette AI[/bold magenta] (Tape: {target_str})")
