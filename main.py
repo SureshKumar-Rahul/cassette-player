@@ -50,16 +50,8 @@ def main():
         with console.status(f"[bold yellow]Checking documents for tape: '{tape_name}'...[/bold yellow]", spinner="dots"):
             recorder = CassetteRecorder()
             try:
-                # Load existing tape if it exists to prevent duplicate indexing
-                recorder.load_tape(tape_name, cassette_dir)
-                recorder.record_directory(data_path)
-                
-                # Only save if new chunks were actually processed
-                if recorder.chunks:
-                    recorder.save_cassette(tape_name, cassette_dir)
-                    console.print(f"[bold green]✔ Recording complete![/bold green] Tape '{tape_name}' updated.")
-                else:
-                    console.print(f"[dim]Cassette '{tape_name}' is already up-to-date. Skipping write.[/dim]")
+                recorder.record_directory(tape_name, data_path, cassette_dir)
+                console.print(f"[bold green]✔ Recording complete![/bold green] Tape '{tape_name}' is ready.")
             except Exception as e:
                 console.print(f"[bold red]✘ Recording failed: {e}[/bold red]")
                 if not is_auto_mode:
