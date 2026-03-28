@@ -1,7 +1,7 @@
 import os
 import getpass
 import requests
-from typing import List, Optional
+from typing import List, Optional, Dict
 from dotenv import load_dotenv, set_key
 from pathlib import Path
 from google import genai
@@ -34,14 +34,30 @@ class CassetteSynthesizer:
             self._ensure_api_key()
 
     def _check_ollama(self) -> bool:
-        """Validates that Ollama is running and accessible. Returns True if alive."""
+        """Validates that Ollama is running and the model is installed. Returns True if ready."""
         try:
+            # 1. Check if daemon is running
             response = requests.get(self.ollama_url)
-            if response.status_code == 200:
-                return True
-            print(f"[!] Warning: Ollama returned status {response.status_code} at {self.ollama_url}")
-            return False
+            if response.status_code != 200:
+                print(f"[!] Warning: Ollama returned status {response.status_code} at {self.ollama_url}")
+                return False
+                
+            # 2. Check if the specific model is downloaded
+            tags_response = requests.get(f"{self.ollama_url}/api/tags")
+            if tags_response.status_code == 200:
+                models = [model.get("name", "") for model in tags_response.json().get("models", [])]
+                # Ollama tags often append ':latest' (e.g., 'llama3:latest')
+                model_exists = any(m == self.model_name or m.startswith(f"{self.model_name}:") for m in models)
+                
+                if not model_exists:
+                    print(f"\n[!] Local model '{self.model_name}' is not installed in Ollama.")
+                    print(f"    Please open a terminal and run:  ollama run {self.model_name}")
+                    return False
+            
+            return True
         except requests.exceptions.ConnectionError:
+            print("\n[!] Ollama daemon is not running on your machine.")
+            print("    Install it from https://ollama.com to enable 100% private, local generation.")
             return False
 
     def _ensure_api_key(self):
