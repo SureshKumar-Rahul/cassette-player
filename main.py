@@ -1,52 +1,82 @@
 import os
+import argparse
 from pathlib import Path
 from engine.recoder import CassetteRecorder
 from engine.player import CassettePlayer
 from engine.synthesizer import CassetteSynthesizer
 
 def main():
+    parser = argparse.ArgumentParser(description="📼 Cassette AI: Modular Local RAG System")
+    parser.add_argument("--record", action="store_true", help="Record a new cassette from the data directory")
+    parser.add_argument("--play", action="store_true", help="Play (chat with) an existing cassette")
+    parser.add_argument("--tape", type=str, default="master_tape", help="Name of the cassette tape to use")
+    parser.add_argument("--data-dir", type=str, default="raw_data", help="Directory containing raw documents to index")
+    
+    args = parser.parse_args()
+
     print("[*] Initializing Cassette AI System")
     
-    raw_data_dir = Path.cwd() / 'raw_data'
-    cassette_dir = Path.cwd() / 'cassettes'
-    cassette_name = "master_tape"
-    
+    base_dir = Path.cwd()
+    data_path = base_dir / args.data_dir
+    cassette_dir = base_dir / 'cassettes'
+    tape_name = args.tape
+
+    # If neither record nor play is explicitly passed, default to both (legacy auto-behavior)
+    is_auto_mode = not args.record and not args.play
+    if is_auto_mode:
+        args.record = True
+        args.play = True
+
     # 1. Recording Phase (Ingestion)
-    if not (cassette_dir / f"{cassette_name}.faiss").exists():
-        print("[!] Cassette not found. Starting recording session...")
-        recorder = CassetteRecorder()
-        recorder.record_directory(raw_data_dir)
-        recorder.save_cassette(cassette_name, cassette_dir)
-    else:
-        print(f"[*] Cassette '{cassette_name}' already exists. Skipping recording.")
+    if args.record:
+        tape_exists = (cassette_dir / f"{tape_name}.faiss").exists()
+        
+        # In auto mode, only record if missing. In explicit --record mode, force overwrite/record.
+        if not tape_exists or not is_auto_mode:
+            print(f"[*] Starting recording session for tape: '{tape_name}'...")
+            recorder = CassetteRecorder()
+            try:
+                recorder.record_directory(data_path)
+                recorder.save_cassette(tape_name, cassette_dir)
+            except Exception as e:
+                print(f"[!] Recording failed: {e}")
+                if not is_auto_mode:
+                    return
+        else:
+            print(f"[*] Cassette '{tape_name}' already exists. Skipping recording.")
 
-    # 2. Playback Phase (Retrieval)
-    player = CassettePlayer()
-    player.insert_cassette(cassette_name, cassette_dir)
-    
-    # 3. Synthesis Phase (Generation)
-    synthesizer = CassetteSynthesizer()
-
-    # User loop
-    while True:
-        query = input("\n[?] Ask Cassette AI (or 'exit' to quit): ")
-        if query.lower() == 'exit':
-            break
-
+    # 2. Playback Phase (Retrieval & Synthesis)
+    if args.play:
+        player = CassettePlayer()
         try:
-            # Step 1: Retrieval
-            results = player.play(query, top_k=3)
-            context_chunks = [chunk for chunk, score in results]
-            
-            # Step 2: Generation
-            print("[*] Synthesizing answer...")
-            answer = synthesizer.generate_answer(query, context_chunks)
-            
-            print("\n--- CASSETTE AI ANSWER ---")
-            print(answer)
-            print("--------------------------")
+            player.insert_cassette(tape_name, cassette_dir)
         except Exception as e:
-            print(f"[!] Operation failed: {e}")
+            print(f"[!] Failed to insert cassette: {e}")
+            print("    Hint: Try running with --record to create it first.")
+            return
+        
+        synthesizer = CassetteSynthesizer()
+
+        # User loop
+        while True:
+            query = input(f"\n[?] Ask Cassette AI (Tape: {tape_name}) or 'exit' to quit: ")
+            if query.lower() in ('exit', 'quit'):
+                break
+
+            try:
+                # Step 1: Retrieval
+                results = player.play(query, top_k=3)
+                context_chunks = [chunk for chunk, score in results]
+                
+                # Step 2: Generation
+                print("[*] Synthesizing answer...")
+                answer = synthesizer.generate_answer(query, context_chunks)
+                
+                print("\n--- CASSETTE AI ANSWER ---")
+                print(answer)
+                print("--------------------------")
+            except Exception as e:
+                print(f"[!] Operation failed: {e}")
 
 if __name__ == "__main__":
     main()
