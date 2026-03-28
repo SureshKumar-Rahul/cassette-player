@@ -93,6 +93,7 @@ def main():
     # Engine configuration arguments
     parser.add_argument("--cloud", action="store_true", help="Use cloud-based Google Gemini for synthesis instead of local Ollama")
     parser.add_argument("--model", type=str, help="Specific model to use (default: llama3 for local, gemini-2.5-flash for cloud)")
+    parser.add_argument("--top-k", type=int, default=5, help="Number of context chunks to retrieve and send to the LLM")
     
     args = parser.parse_args()
 
@@ -161,8 +162,8 @@ def main():
                 break
 
             try:
-                # Step 1: Retrieval (Now includes metadata)
-                results = player.play(query, top_k=3)
+                # Step 1: Retrieval (Now includes metadata and uses dynamic top-k)
+                results = player.play(query, top_k=args.top_k)
                 
                 # Step 2: Generation (With conversational memory)
                 with console.status(f"[bold blue]Synthesizing answer via {engine.capitalize()}...[/bold blue]", spinner="aesthetic"):

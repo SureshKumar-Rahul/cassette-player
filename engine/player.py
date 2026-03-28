@@ -2,14 +2,17 @@ import re
 from pathlib import Path
 from typing import List, Dict, Any
 import chromadb
+from sentence_transformers import CrossEncoder
 
 class CassettePlayer:
     """
-    Handles playback (retrieval) using ChromaDB.
+    Handles playback (retrieval) using ChromaDB and Cross-Encoder Re-Ranking.
     """
-    def __init__(self):
+    def __init__(self, reranker_model: str = 'cross-encoder/ms-marco-MiniLM-L-6-v2'):
         self.collection = None
         self.loaded_cassette: str | None = None
+        # Initialize the re-ranker model for precise semantic scoring
+        self.reranker = CrossEncoder(reranker_model)
 
     def _sanitize_name(self, name: str) -> str:
         if not re.match(r"^[a-zA-Z0-9_-]+$", name):
@@ -36,32 +39,54 @@ class CassettePlayer:
             
         self.loaded_cassette = name
 
-    def play(self, query: str, top_k: int = 3) -> List[Dict[str, Any]]:
+    def play(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
         """
-        Searches the ChromaDB collection.
+        Searches the ChromaDB collection using a two-stage retrieval pipeline:
+        1. Fetch Broad (ANN Search)
+        2. Score Deep (Cross-Encoder Re-Ranking)
         """
         if self.collection is None:
             raise ValueError("[!] No cassette inserted. Please insert a cassette first.")
 
+        # Stage 1: Fetch Broad (Retrieve 4x more chunks than we need)
+        fetch_k = top_k * 4
+        
         # ChromaDB handles embedding the query and searching automatically
         results = self.collection.query(
             query_texts=[query],
-            n_results=top_k
+            n_results=fetch_k
         )
         
-        # Format results to match the synthesizer's expected input
         formatted_results = []
-        if results.get('documents') and results.get('metadatas') and results.get('distances'):
+        if results.get('documents') and results.get('metadatas'):
             docs = results['documents'][0]
             metas = results['metadatas'][0]
-            dists = results['distances'][0]
             
-            for doc, meta, dist in zip(docs, metas, dists):
-                formatted_results.append({
+            # If we don't have enough docs to re-rank, just return them
+            if not docs:
+                return formatted_results
+
+            # Stage 2: Re-Rank Deep
+            # Create pairs of (query, document_chunk)
+            cross_inp = [[query, doc] for doc in docs]
+            
+            # Predict semantic relevance scores for each pair
+            scores = self.reranker.predict(cross_inp)
+            
+            # Combine the chunks with their new semantic scores
+            scored_chunks = []
+            for doc, meta, score in zip(docs, metas, scores):
+                scored_chunks.append({
                     "text": doc,
                     "source": meta.get("source", "Unknown"),
                     "page": meta.get("page", 1),
-                    "distance": float(dist)
+                    "rerank_score": float(score)
                 })
+                
+            # Sort by the new re-rank score (highest is best)
+            scored_chunks.sort(key=lambda x: x["rerank_score"], reverse=True)
+            
+            # Keep only the precise top_k chunks
+            formatted_results = scored_chunks[:top_k]
                 
         return formatted_results
