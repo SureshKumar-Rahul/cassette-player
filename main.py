@@ -23,6 +23,8 @@ def handle_list_tapes(cassette_dir: Path):
         return
         
     try:
+        # Disable telemetry explicitly before ChromaDB boots
+        os.environ["ANONYMIZED_TELEMETRY"] = "False"
         client = chromadb.PersistentClient(path=str(cassette_dir))
         
         try:
@@ -31,7 +33,6 @@ def handle_list_tapes(cassette_dir: Path):
             console.print("[bold yellow]Tape library is empty.[/bold yellow]")
             return
 
-        # Fetch all metadata to group by 'tape'
         data = collection.get(include=["metadatas"])
         if not data or not data.get("metadatas"):
             console.print("[bold yellow]Tape library is empty.[/bold yellow]")
@@ -64,10 +65,10 @@ def handle_inspect_tape(tape_name: str, cassette_dir: Path):
         return
 
     try:
+        os.environ["ANONYMIZED_TELEMETRY"] = "False"
         client = chromadb.PersistentClient(path=str(cassette_dir))
         collection = client.get_collection(name="cassette_master")
         
-        # Fetch metadata matching the tape filter
         data = collection.get(where={"tape": tape_name}, include=["metadatas"])
         sources = set()
         
@@ -111,11 +112,15 @@ def main():
     parser.add_argument("--list", action="store_true", help="List all available tapes in the library")
     parser.add_argument("--inspect", action="store_true", help="Inspect a specific tape to see which files are indexed")
 
-    # Engine configuration arguments
-    parser.add_argument("--cloud", action="store_true", help="Use cloud-based Google Gemini for synthesis instead of local Ollama")
-    parser.add_argument("--model", type=str, help="Specific model to use (default: llama3 for local, gemini-2.5-flash for cloud)")
+    # Universal Engine configuration arguments
+    parser.add_argument("--provider", type=str, default="ollama", help="Provider (ollama, openai, anthropic, groq, gemini) [Default: ollama]")
+    parser.add_argument("--model", type=str, default="llama3", help="Specific model to use (default: llama3)")
+    parser.add_argument("--api-base", type=str, help="Custom API Base URL (e.g., https://api.groq.com/openai/v1)")
     
     args = parser.parse_args()
+
+    # Disable ChromaDB Telemetry explicitly to guarantee privacy
+    os.environ["ANONYMIZED_TELEMETRY"] = "False"
 
     base_dir = Path.cwd()
     data_path = base_dir / args.data_dir
@@ -133,10 +138,18 @@ def main():
 
     console.print(Panel.fit("[bold cyan]📼 Cassette AI Initialized[/bold cyan]", border_style="cyan"))
 
-    # Determine Engine and Model (Privacy-First Default: Local Ollama)
-    engine = "gemini" if args.cloud else "ollama"
-    default_model = "gemini-2.5-flash" if args.cloud else "llama3"
-    model_name = args.model if args.model else default_model
+    provider = args.provider.lower()
+    
+    # Set default API bases if none is provided
+    api_base = args.api_base
+    if not api_base:
+        if provider == "ollama":
+            api_base = "http://localhost:11434/v1"
+        elif provider == "groq":
+            api_base = "https://api.groq.com/openai/v1"
+        elif provider == "gemini":
+            api_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
+        # OpenAI and Anthropic SDKs will use their default base URLs natively
 
     # Legacy auto-behavior
     is_auto_mode = not args.record and not args.play and not args.list and not args.inspect
@@ -170,15 +183,14 @@ def main():
             console.print(Panel(f"[bold red]Failed to load unified database:[/bold red] {e}\n\nHint: Try running with [bold]--record[/bold] to create it first.", border_style="red"))
             return
         
-        # Initialize the synthesizer with the chosen engine
-        with console.status(f"[bold blue]Warming up {engine.capitalize()} engine...[/bold blue]"):
-            synthesizer = CassetteSynthesizer(engine=engine, model_name=model_name)
+        # Initialize the synthesizer with the chosen provider
+        with console.status(f"[bold blue]Warming up {provider.capitalize()} engine...[/bold blue]"):
+            synthesizer = CassetteSynthesizer(provider=provider, model_name=args.model, api_base=api_base)
 
-        # Initialize conversational memory
         chat_history = []
 
         # User loop
-        console.print("\n[bold cyan]Chat session started. Type 'exit' to quit.[/bold cyan]")
+        console.print(f"\n[bold cyan]Chat session started via {provider.capitalize()} ({args.model}). Type 'exit' to quit.[/bold cyan]")
         while True:
             target_str = "[magenta]Omni-Search[/magenta]" if args.omni else f"[yellow]{tape_name}[/yellow]"
             query = Prompt.ask(f"\n[bold magenta]Ask Cassette AI[/bold magenta] (Tape: {target_str})")
@@ -191,7 +203,7 @@ def main():
                 results = player.play(query, top_k=args.top_k, omni=args.omni)
                 
                 # Step 2: Generation (With conversational memory and dynamic token limits)
-                with console.status(f"[bold blue]Synthesizing answer via {engine.capitalize()}...[/bold blue]", spinner="aesthetic"):
+                with console.status(f"[bold blue]Synthesizing answer...[/bold blue]", spinner="aesthetic"):
                     answer = synthesizer.generate_answer(query, results, chat_history, max_tokens=args.max_tokens)
                 
                 # Render the answer as beautiful Markdown
