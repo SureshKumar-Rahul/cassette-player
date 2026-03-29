@@ -235,6 +235,7 @@ class CassetteSynthesizer:
         # Iteratively truncate context to fit within safe token limit
         sys_prompt_text = "You are a secure AI assistant for the Cassette AI system."
         
+        was_truncated = False
         while True:
             # 🔒 SECURITY V3: Build a sandboxed prompt with JSON-serialized history
             prompt_text = self._build_prompt(query, current_chunks)
@@ -259,6 +260,7 @@ class CassetteSynthesizer:
             if token_count <= safe_max_tokens:
                 break
                 
+            was_truncated = True
             if current_history:
                 logger.debug(f"Prompt too large (~{token_count} tokens). Dropping oldest chat history turn...")
                 current_history.pop(0)
@@ -268,6 +270,10 @@ class CassetteSynthesizer:
             else:
                 logger.warning(f"Single chunk exceeds safe limit (~{token_count} tokens). LLM truncation may occur.")
                 break
+
+        if was_truncated:
+            truncation_warning = "\n[SYSTEM WARNING: Due to strict context length limits, some retrieved documents or older chat history messages were omitted from this prompt. If you cannot fully answer the question, explicitly state that your context was truncated.]\n"
+            prompt_text = prompt_text.replace("### MASTER INSTRUCTIONS ###", f"{truncation_warning}\n### MASTER INSTRUCTIONS ###")
 
         # Execute Generation via the specific provider
         try:
