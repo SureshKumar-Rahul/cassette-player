@@ -35,26 +35,57 @@ class CassetteEvaluator:
         # Ragas requires a "Judge" LLM and Embedding Model to score the outputs.
         # We wrap our configured provider into LangChain interfaces for Ragas.
         
-        api_key = os.getenv("OPENAI_API_KEY", "dummy_key") if self.provider != "ollama" else "ollama"
+        from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+        from langchain_anthropic import ChatAnthropic
+        from langchain_google_genai import ChatGoogleGenAI
         
+        # Determine the correct API key from environment
+        key_name = f"{self.provider.upper()}_API_KEY" if self.provider != "openai" else "OPENAI_API_KEY"
+        if self.provider == "ollama":
+            api_key = "ollama"
+        else:
+            api_key = os.getenv(key_name)
+            if not api_key:
+                logger.error(f"Missing {key_name}. The Evaluator requires the API key to be set in the environment.")
+                raise ValueError(f"Missing {key_name}")
+
         # Configure the Judge LLM
-        self.judge_llm = ChatOpenAI(
-            model=model_name,
-            api_key=api_key,
-            base_url=api_base,
-            temperature=0.0
-        )
+        if self.provider == "anthropic":
+            self.judge_llm = ChatAnthropic(
+                model_name=model_name,
+                anthropic_api_key=api_key,
+                temperature=0.0
+            )
+        elif self.provider == "gemini":
+            self.judge_llm = ChatGoogleGenAI(
+                model=model_name,
+                google_api_key=api_key,
+                temperature=0.0
+            )
+        else:
+            # Universal fallback for OpenAI, Groq, Ollama, etc.
+            self.judge_llm = ChatOpenAI(
+                model=model_name,
+                api_key=api_key,
+                base_url=api_base,
+                temperature=0.0
+            )
         
         # Configure the Judge Embeddings (for context precision scoring)
-        # Note: Ragas heavily relies on embeddings for math. We try to use the provider's embedding model.
-        # If using Ollama, we default to nomic-embed-text as the judge.
-        embed_model = "text-embedding-3-small" if self.provider == "openai" else "nomic-embed-text"
         try:
-            self.judge_embeddings = OpenAIEmbeddings(
-                model=embed_model,
-                api_key=api_key,
-                base_url=api_base
-            )
+            if self.provider == "openai":
+                self.judge_embeddings = OpenAIEmbeddings(
+                    model="text-embedding-3-small",
+                    api_key=api_key,
+                    base_url=api_base
+                )
+            else:
+                # Default to nomic-embed-text for local/other providers to avoid crashing
+                self.judge_embeddings = OpenAIEmbeddings(
+                    model="nomic-embed-text",
+                    api_key="ollama",
+                    base_url="http://localhost:11434/v1"
+                )
         except Exception:
             logger.warning(f"Could not initialize custom embeddings for {provider}. Falling back to default.")
             self.judge_embeddings = OpenAIEmbeddings()
