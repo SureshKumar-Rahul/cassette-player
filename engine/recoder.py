@@ -16,9 +16,13 @@ class CassetteRecorder:
     """
     def __init__(
         self, 
-        chunk_size: int = 1000, 
-        chunk_overlap: int = 100
+        chunk_size: int = None, 
+        chunk_overlap: int = None
     ):
+        from engine.config import config
+        chunk_size = chunk_size or config.get("ingestion", "chunk_size", 1000)
+        chunk_overlap = chunk_overlap or config.get("ingestion", "chunk_overlap", 100)
+        
         # Lazy load heavy ML/Parsing dependencies to fix cold-start times
         from langchain_text_splitters import MarkdownTextSplitter
         
@@ -32,7 +36,8 @@ class CassetteRecorder:
             chunk_overlap=int(chunk_overlap / 2)
         )
         
-        self.collection_name = "cassette_master"
+        self.collection_name = config.get("storage", "collection_name", "cassette_master")
+        self.parent_collection_name = f"{self.collection_name}_parents"
 
     def _sanitize_name(self, name: str) -> str:
         if not re.match(r"^[a-zA-Z0-9_-]+$", name):
@@ -61,7 +66,6 @@ class CassetteRecorder:
             return pages_data
         except Exception as e:
             raise RuntimeError(f"PyMuPDF4LLM parsing failed: {e}")
-            return []
 
     def _load_text(self, file_path: Path) -> List[Dict[str, Any]]:
         try:
@@ -70,8 +74,7 @@ class CassetteRecorder:
                  return [{"text": text, "source": file_path.name, "page": 1}]
             return []
         except Exception as e:
-            logger.error(f"Error loading text file {file_path.name}: {e}")
-            return []
+            raise RuntimeError(f"Text encoding/reading failed: {e}")
 
     def _save_state_atomically(self, state: dict, file_path: Path):
         lock_path = file_path.with_suffix(".lock")
@@ -87,7 +90,11 @@ class CassetteRecorder:
         ext = file_path.suffix.lower()
         doc_parts = self._load_pdf(file_path) if ext == ".pdf" else self._load_text(file_path)
         
-        result = {"file_name": file_name, "ids": [], "documents": [], "metadatas": []}
+        result = {
+            "file_name": file_name, 
+            "ids": [], "documents": [], "metadatas": [],
+            "parents": {} # Map of parent_id -> parent_text
+        }
         if not doc_parts:
             return result
 
@@ -95,6 +102,10 @@ class CassetteRecorder:
         for part in doc_parts:
             parent_chunks = self.parent_splitter.split_text(part["text"])
             for parent_text in parent_chunks:
+                # Deterministic parent_id based on text hash to prevent duplication
+                parent_id = hashlib.md5(parent_text.encode('utf-8')).hexdigest()
+                result["parents"][parent_id] = parent_text
+                
                 child_chunks = self.child_splitter.split_text(parent_text)
                 for chunk in child_chunks:
                     chunk_id = f"{tape_name}-{file_name}-c{global_chunk_counter}"
@@ -105,8 +116,7 @@ class CassetteRecorder:
                         "source": part["source"],
                         "page": part["page"],
                         "tape": tape_name,
-                        # Store the full parent text to give the LLM maximum context
-                        "parent_text": parent_text
+                        "parent_id": parent_id # normalized reference
                     })
                     global_chunk_counter += 1
         return result
@@ -129,7 +139,15 @@ class CassetteRecorder:
                 pass
                 
         client = chromadb.PersistentClient(path=str(storage_dir))
+        # Child Collection (Vectors)
         collection = client.get_or_create_collection(name=self.collection_name)
+        
+        # Parent Collection (Pure Storage, no embedding needed but we use a collection for consistency)
+        # We use a dummy embedding function for parents to save compute/space
+        parent_collection = client.get_or_create_collection(
+            name=self.parent_collection_name,
+            embedding_function=lambda x: [0.0] * 384 # Dummy
+        )
 
         from engine.config import config
         extensions = config.get("ingestion", "extensions", [".txt", ".md", ".pdf"])
@@ -153,7 +171,6 @@ class CassetteRecorder:
         files_to_process = []
         for file_name, file_path in disk_files.items():
             file_hash = self._calculate_hash(file_path)
-            
             if state.get(file_name) == file_hash:
                 continue
 
@@ -181,6 +198,16 @@ class CassetteRecorder:
                     try:
                         result = future.result()
                         if result["ids"]:
+                            # 1. Upsert unique parents first
+                            parent_ids = list(result["parents"].keys())
+                            parent_texts = list(result["parents"].values())
+                            parent_collection.upsert(
+                                ids=parent_ids,
+                                documents=parent_texts,
+                                metadatas=[{"tape": tape_name}] * len(parent_ids)
+                            )
+
+                            # 2. Upsert children (normalized)
                             collection.upsert(
                                 ids=result["ids"], 
                                 documents=result["documents"], 
@@ -192,7 +219,6 @@ class CassetteRecorder:
                         state[file_name] = file_hash
                         processed_since_save += 1
                         
-                        # Batch SSD writes to prevent O(N^2) IO bottleneck
                         if processed_since_save >= 50:
                             self._save_state_atomically(state, state_file)
                             processed_since_save = 0
@@ -202,10 +228,8 @@ class CassetteRecorder:
                         logger.error(f"Failed to process '{file_name}': {error_msg}")
                         failed_files.append({"file": file_name, "error": error_msg})
 
-            # Final state flush
             self._save_state_atomically(state, state_file)
             
-            # Dead Letter Queue: Generate Ingestion Report
             if failed_files:
                 dlq_path = storage_dir / f"{tape_name}_ingestion_errors.json"
                 with open(dlq_path, 'w', encoding='utf-8') as f:
