@@ -123,6 +123,37 @@ def handle_inspect_tape(tape_name: str, cassette_dir: Path):
     except Exception as e:
         logger.error(f"Error inspecting tape: {e}")
 
+def handle_vacuum(cassette_dir: Path):
+    """Physically purges deleted chunks from the underlying SQLite database."""
+    import sqlite3
+    logger = logging.getLogger("CassetteAI")
+    
+    db_path = cassette_dir / "chroma.sqlite3"
+    if not db_path.exists():
+        logger.warning("No database found to vacuum.")
+        return
+        
+    try:
+        initial_size = db_path.stat().st_size
+        logger.info(f"Starting database vacuum... Initial size: {initial_size / (1024*1024):.2f} MB")
+        
+        with console.status("[bold blue]Vacuuming database to recover SSD space...[/bold blue]", spinner="aesthetic"):
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("VACUUM")
+            conn.close()
+            
+        final_size = db_path.stat().st_size
+        recovered = initial_size - final_size
+        
+        logger.info(f"✔ Vacuum complete! Final size: {final_size / (1024*1024):.2f} MB")
+        if recovered > 0:
+            logger.info(f"[+] Recovered {recovered / (1024*1024):.2f} MB of wasted space from tombstoned chunks.")
+        else:
+            logger.info("Database was already highly optimized. No ghost data found.")
+            
+    except Exception as e:
+        logger.error(f"Failed to vacuum database: {e}", exc_info=True)
+
 def main():
     from engine.config import config
     parser = argparse.ArgumentParser(description="📼 Cassette AI: Modular Local RAG System (V3 Omni-Engine)")
@@ -183,6 +214,10 @@ def main():
     if args.inspect:
         handle_inspect_tape(tape_name, cassette_dir)
         return
+        
+    if args.vacuum:
+        handle_vacuum(cassette_dir)
+        return
 
     console.print(Panel.fit("[bold cyan]📼 Cassette AI Initialized[/bold cyan]", border_style="cyan"))
 
@@ -201,7 +236,7 @@ def main():
         elif provider == "gemini":
             api_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
-    is_auto_mode = not args.record and not args.retry_failed and not args.play and not args.list and not args.inspect and not args.evaluate
+    is_auto_mode = not args.record and not args.retry_failed and not args.play and not args.list and not args.inspect and not args.evaluate and not args.vacuum
     if is_auto_mode:
         args.record = True
         args.play = True
