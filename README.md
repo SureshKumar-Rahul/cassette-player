@@ -105,11 +105,14 @@ cassette --inspect --tape science_tape         # See exactly which files are ind
 # Omni-Search & Advanced Retrieval
 cassette --play --omni                         # Search across EVERY tape simultaneously
 cassette --play --tape science --top-k 10      # Retrieve the top 10 chunks instead of 5
+cassette --play --hyde                         # Enable Hypothetical Document Embeddings for smarter search
+cassette --play --fast                         # Disable Neural Re-Ranker for instant retrieval on older CPUs
 cassette --play --max-tokens 16000             # Increase the dynamic token limit for massive context
 
 # Pipeline Management
 cassette --retry-failed --tape science         # Retry parsing only the files that failed previously (DLQ)
 cassette --evaluate tests.json --provider groq # Mathematically score the pipeline using Ragas
+cassette --vacuum                              # Physically purge deleted 'ghost' chunks and recover SSD space
 
 # Universal Engine Selection
 cassette --provider groq --model llama3-70b-8192   # Use Groq Cloud
@@ -134,4 +137,5 @@ cassette --provider openai --api-base http://localhost:1234/v1 # Connect to a cu
 - **Intelligent Parsing & Chunking:** Uses `pymupdf4llm` to extract complex PDFs (tables, columns) into structured Markdown. LangChain's `MarkdownTextSplitter` respects headers and tables, ensuring structural meaning isn't destroyed during embedding.
 - **True Sync & Upserts:** Edit or delete your documents and re-run. The system automatically detects missing files on your hard drive and prunes their ghost chunks from ChromaDB. Modified files are explicitly overwritten without duplicating data.
 - **Conversational Memory:** Cassette AI maintains a sliding window of your chat history and automatically rewrites follow-up queries for accurate context retrieval.
-- **Dead Letter Queue (DLQ):** If a corrupted PDF crashes the parser, the system logs it to a DLQ and continues. Users can recover gracefully with `--retry-failed` without re-indexing the entire directory.
+- **Dead Letter Queue (DLQ):** If a corrupted PDF crashes the parser, the system logs it to a DLQ and continues. Users can recover gracefully with `--retry-failed` without re-indexing the entire directory.If a corrupted PDF crashes the parser, the system logs it to a DLQ and continues. Users can recover gracefully with `--retry-failed` without re-indexing the entire directory.
+- **Database Maintenance:** Use `--vacuum` to physically rewrite the underlying SQLite databases, recovering wasted SSD space from tombstoned ghost vectors.
