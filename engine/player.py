@@ -98,17 +98,31 @@ class CassettePlayer:
         
         # HIERARCHICAL RAG: Try to fetch pre-computed summaries first for broad queries
         if is_broad:
-            logger.debug(f"Broad query detected ('{query}'). Attempting Hierarchical Summary fetch...")
-            # Fetch a high number of summaries to capture as many documents in the tape as possible
-            fetch_k = max(15, top_k * 2) 
-            summary_results = self.collection.query(
+            logger.debug(f"Broad query detected ('{query}'). Attempting Master Tape Summary fetch...")
+            
+            # Step 1: Try to fetch the single Master Tape Summary
+            tape_summary_results = self.collection.query(
                 query_texts=[query],
-                n_results=fetch_k,
-                where={"type": "summary"}
+                n_results=1,
+                where={"type": "tape_summary"}
             )
-            if summary_results.get('documents') and summary_results['documents'][0]:
-                docs.extend(summary_results['documents'][0])
-                metas.extend(summary_results['metadatas'][0])
+            
+            if tape_summary_results.get('documents') and tape_summary_results['documents'][0]:
+                logger.info("✔ Master Tape Summary found! Bypassing exhaustive search.")
+                docs.extend(tape_summary_results['documents'][0])
+                metas.extend(tape_summary_results['metadatas'][0])
+            else:
+                logger.debug("Master Tape Summary not found. Falling back to individual document summaries...")
+                # Step 2: Fallback to fetching a high number of document summaries if the master is missing
+                fetch_k = max(15, top_k * 2) 
+                summary_results = self.collection.query(
+                    query_texts=[query],
+                    n_results=fetch_k,
+                    where={"type": "summary"}
+                )
+                if summary_results.get('documents') and summary_results['documents'][0]:
+                    docs.extend(summary_results['documents'][0])
+                    metas.extend(summary_results['metadatas'][0])
 
         if omni and self.storage_dir:
             # Stage 1 (Omni): Federated Broad Fetch
@@ -181,8 +195,17 @@ class CassettePlayer:
             
         else:
             # Fast Return (Use ChromaDB's native ANN distances if available, assuming they are ordered best to worst)
-            dists = results.get('distances') if not is_broad else summary_results.get('distances')
-            distances = dists[0] if dists else [0.0] * len(docs)
+            dists = None
+            if not is_broad:
+                dists = results.get('distances')
+            else:
+                # Need to check which summary result we actually used
+                try:
+                    dists = tape_summary_results.get('distances') if tape_summary_results.get('documents') else summary_results.get('distances')
+                except NameError:
+                    pass
+                    
+            distances = dists[0] if dists and dists[0] else [0.0] * len(docs)
             for doc, meta, dist in zip(docs, metas, distances):
                 scored_chunks.append({
                     "text": meta.get("parent_text", doc),

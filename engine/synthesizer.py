@@ -247,15 +247,11 @@ class CassetteSynthesizer:
         if not self.client or not text.strip():
             return ""
 
-        # If the document is very short, a summary is redundant.
         if len(text.split()) < 100:
             return text.strip()
 
-        # Use a highly strict, non-conversational prompt
         sys_prompt = "You are a specialized document indexing engine. Your ONLY task is to write a concise, factual summary of the text provided. Do not use conversational filler, do not say 'Here is the summary', and do not ask for more information."
-        
         truncated_text = text[:max_tokens * 4] 
-        
         user_prompt = f"TEXT TO SUMMARIZE:\n{truncated_text}\n\nCONCISE SUMMARY:"
 
         try:
@@ -274,12 +270,63 @@ class CassetteSynthesizer:
                         {"role": "system", "content": sys_prompt},
                         {"role": "user", "content": user_prompt}
                     ],
-                    temperature=0.0, # Minimum temperature for factual summary
+                    temperature=0.0,
                 )
                 return response.choices[0].message.content.strip()
         except Exception as e:
             logger.error(f"Error during summarization: {e}")
             return ""
+
+    def summarize_tape(self, document_summaries: List[str], tape_name: str, max_tokens: int = 8192) -> str:
+        """Generates a master summary of an entire tape by aggregating individual document summaries."""
+        if not self.client or not document_summaries:
+            return ""
+
+        # Filter out empty summaries
+        valid_summaries = [s for s in document_summaries if s.strip()]
+        if not valid_summaries:
+            return ""
+
+        enc = tiktoken.get_encoding("cl100k_base")
+        safe_max_tokens = int(max_tokens * 0.85)
+
+        sys_prompt = "You are an expert knowledge curator. Your task is to analyze multiple document summaries and create a single, comprehensive Master Summary. Focus on identifying the overarching themes, major categories of information, and how the documents relate to each other. Do not list them one by one; synthesize the knowledge into a cohesive narrative."
+
+        # Truncate or batch if there are too many summaries
+        combined_text = ""
+        for i, summary in enumerate(valid_summaries):
+            entry = f"--- Document {i+1} Summary ---\n{summary}\n\n"
+            # Simple truncation to avoid blowing up the context window during the reduce step
+            if len(enc.encode(sys_prompt + combined_text + entry)) > safe_max_tokens:
+                logger.warning(f"Tape summary context limit reached. Truncating {len(valid_summaries) - i} remaining document summaries.")
+                break
+            combined_text += entry
+
+        user_prompt = f"Please synthesize the following document summaries into a Master Overview for the collection '{tape_name}':\n\n{combined_text}\n\nMASTER SUMMARY:"
+
+        try:
+            if self.provider == "anthropic":
+                response = self.client.messages.create(
+                    model=self.model_name,
+                    max_tokens=1500,
+                    system=sys_prompt,
+                    messages=[{"role": "user", "content": user_prompt}]
+                )
+                return response.content[0].text.strip()
+            else:
+                response = self.client.chat.completions.create(
+                    model=self.model_name,
+                    messages=[
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_prompt}
+                    ],
+                    temperature=0.2, # Slight creativity to weave themes together
+                )
+                return response.choices[0].message.content.strip()
+        except Exception as e:
+            logger.error(f"Error during tape-level summarization: {e}")
+            return ""
+
 
     def generate_answer(self, query: str, context_chunks: List[dict], chat_history: Optional[List[Dict[str, str]]] = None, max_tokens: int = 8192) -> str:
         """

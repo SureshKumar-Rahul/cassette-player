@@ -248,6 +248,8 @@ class CassetteRecorder:
                     for file_name, file_path, file_hash in files_to_process
                 }
                 
+                document_summaries_for_tape = []
+                
                 for future in concurrent.futures.as_completed(future_to_file):
                     file_name, file_hash = future_to_file[future]
                     try:
@@ -275,6 +277,7 @@ class CassetteRecorder:
                                 logger.info(f"Hierarchical RAG: Generating global summary for '{file_name}'...")
                                 summary = synthesizer.summarize(result["full_text"])
                                 if summary:
+                                    document_summaries_for_tape.append(summary)
                                     summary_id = f"{tape_name}-{file_name}-summary"
                                     collection.upsert(
                                         ids=[summary_id],
@@ -302,6 +305,23 @@ class CassetteRecorder:
                         error_msg = str(e)
                         logger.error(f"Failed to process '{file_name}': {error_msg}")
                         failed_files.append({"file": file_name, "error": error_msg})
+                        
+                # 5. [REDUCE PHASE] Generate Master Tape Summary
+                if synthesizer and document_summaries_for_tape:
+                    logger.info(f"Hierarchical RAG: Generating Master Tape Summary for '{tape_name}' from {len(document_summaries_for_tape)} document summaries...")
+                    master_summary = synthesizer.summarize_tape(document_summaries_for_tape, tape_name)
+                    if master_summary:
+                        collection.upsert(
+                            ids=[f"{tape_name}-master-summary"],
+                            documents=[f"MASTER OVERVIEW OF TAPE '{tape_name}':\n{master_summary}"],
+                            metadatas=[{
+                                "source": f"Tape: {tape_name}",
+                                "page": "Master",
+                                "tape": tape_name,
+                                "type": "tape_summary"
+                            }]
+                        )
+                        logger.info("✔ Master Tape Summary generated and stored successfully.")
             
             if failed_files:
                 dlq_path = storage_dir / f"{tape_name}_ingestion_errors.json"
