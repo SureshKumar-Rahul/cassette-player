@@ -155,6 +155,57 @@ class CassetteSynthesizer:
             )
             return response.choices[0].message.content.strip()
 
+    def classify_intent(self, query: str) -> str:
+        """
+        Enterprise-Grade Intent Routing.
+        Uses the LLM to semantically classify the user's query to determine the best retrieval strategy.
+        """
+        if not self.client:
+            return "SPECIFIC" # Safe fallback
+
+        sys_prompt = """You are an intent classification engine for a RAG (Retrieval-Augmented Generation) system.
+Your ONLY job is to output a single word representing the user's intent. Do not output anything else.
+
+Categories:
+1. SUMMARY: The user wants a broad overview, a summary, the "gist", or to understand the high-level concepts of a document or the entire collection.
+2. SPECIFIC: The user is asking a targeted question about a specific fact, entity, algorithm, acronym (like SPIDER or Word2Vec), or detail hidden inside the text.
+3. COMPARISON: The user wants to compare two or more concepts.
+
+If unsure, default to SPECIFIC."""
+
+        user_prompt = f"Query: {query}\n\nINTENT:"
+
+        try:
+            if self.provider == "anthropic":
+                response = self.client.messages.create(
+                    model=self.model_name,
+                    max_tokens=10,
+                    system=sys_prompt,
+                    messages=[{"role": "user", "content": user_prompt}],
+                    temperature=0.0
+                )
+                intent = response.content[0].text.strip().upper()
+            else:
+                response = self.client.chat.completions.create(
+                    model=self.model_name,
+                    messages=[
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_prompt}
+                    ],
+                    temperature=0.0,
+                )
+                intent = response.choices[0].message.content.strip().upper()
+                
+            # Clean up the output in case the LLM was chatty
+            for valid_intent in ["SUMMARY", "SPECIFIC", "COMPARISON"]:
+                if valid_intent in intent:
+                    return valid_intent
+                    
+            return "SPECIFIC"
+        except Exception as e:
+            logger.debug(f"Intent classification failed, falling back to SPECIFIC: {e}")
+            return "SPECIFIC"
+
     def rewrite_query(self, query: str, chat_history: List[Dict[str, str]]) -> str:
         """Rewrites a follow-up query to be standalone based on the chat history."""
         if not self.client or not chat_history:

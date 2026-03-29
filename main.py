@@ -345,9 +345,16 @@ def main():
                         if search_query != query:
                             logger.debug(f"Search Query Rewritten: {search_query}")
 
-                results = player.play(search_query, top_k=args.top_k, omni=args.omni)
-                
-                with console.status(f"[bold blue]Synthesizing answer...[/bold blue]", spinner="aesthetic"):
+                # Enterprise Intent Classification
+                with console.status(f"[bold blue]Analyzing query intent...[/bold blue]", spinner="aesthetic"):
+                    intent = synthesizer.classify_intent(search_query)
+
+                if intent != "SPECIFIC":
+                    logger.info(f"🧠 Detected Query Intent: {intent}")
+
+                results = player.play(search_query, top_k=args.top_k, omni=args.omni, intent=intent)
+
+                with console.status(f"[bold blue]Synthesizing answer via {provider.capitalize()}...[/bold blue]", spinner="aesthetic"):
                     answer = synthesizer.generate_answer(query, results, chat_history, max_tokens=args.max_tokens)
                 
                 console.print(Panel(Markdown(answer), title="[bold green]Cassette AI Response[/bold green]", border_style="green", expand=False))

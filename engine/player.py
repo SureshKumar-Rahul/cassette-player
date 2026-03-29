@@ -76,28 +76,11 @@ class CassettePlayer:
             
         self.loaded_cassette = name
 
-    def _is_broad_query(self, query: str) -> bool:
-        """Detects if the user is asking a broad/summarization query."""
-        broad_keywords = ["summarize", "summary", "overview", "what is this document", "tell me about this document", "content of", "everything about"]
-        query_lower = query.lower().strip()
-        
-        # If the query contains explicit broad keywords, flag it.
-        if any(kw in query_lower for kw in broad_keywords):
-            return True
-            
-        # Avoid flagging specific entity lookups (like "what is SPIDER" or "what is Word2Vec") as broad queries.
-        # If it's a short query but contains uppercase acronyms or specific nouns, it's likely a targeted search.
-        words = query.split()
-        if len(words) <= 3:
-            # If it's just "summary" or "overview"
-            if query_lower in ["summary", "overview", "what is this"]:
-                return True
-        return False
-
-    def play(self, query: str, top_k: int = 5, omni: bool = False) -> List[Dict[str, Any]]:
+    def play(self, query: str, top_k: int = 5, omni: bool = False, intent: str = "SPECIFIC") -> List[Dict[str, Any]]:
         """
         Searches the unified database. If omni=True, performs Federated Retrieval
         across all tapes to prevent density bias, followed by global Cross-Encoder re-ranking.
+        Uses the provided 'intent' to trigger Hierarchical Summarization for broad queries.
         """
         if self.collection is None:
             raise ValueError("[!] No cassette inserted. Please insert a cassette first.")
@@ -105,7 +88,7 @@ class CassettePlayer:
         docs = []
         metas = []
         
-        is_broad = self._is_broad_query(query)
+        is_broad = (intent == "SUMMARY")
         
         # HIERARCHICAL RAG: Try to fetch pre-computed summaries first for broad queries
         if is_broad:
