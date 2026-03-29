@@ -76,6 +76,13 @@ class CassettePlayer:
             
         self.loaded_cassette = name
 
+    def _is_broad_query(self, query: str) -> bool:
+        """Detects if the user is asking a broad/summarization query."""
+        broad_keywords = ["summarize", "summary", "overview", "what is this", "tell me about", "content", "about", "everything"]
+        query_lower = query.lower().strip()
+        # If the query is very short or contains broad keywords, it's likely a summary request
+        return len(query_lower.split()) <= 4 or any(kw in query_lower for kw in broad_keywords)
+
     def play(self, query: str, top_k: int = 5, omni: bool = False) -> List[Dict[str, Any]]:
         """
         Searches the unified database. If omni=True, performs Federated Retrieval
@@ -86,23 +93,33 @@ class CassettePlayer:
 
         docs = []
         metas = []
+        
+        is_broad = self._is_broad_query(query)
+        
+        # HIERARCHICAL RAG: Try to fetch pre-computed summaries first for broad queries
+        if is_broad:
+            logger.debug(f"Broad query detected ('{query}'). Attempting Hierarchical Summary fetch...")
+            summary_results = self.collection.query(
+                query_texts=[query],
+                n_results=max(3, top_k),
+                where={"type": "summary"}
+            )
+            if summary_results.get('documents') and summary_results['documents'][0]:
+                docs.extend(summary_results['documents'][0])
+                metas.extend(summary_results['metadatas'][0])
 
         if omni and self.storage_dir:
             # Stage 1 (Omni): Federated Broad Fetch
-            # Find all available tapes using state files (O(1) memory instead of querying all DB metadatas)
             tape_files = list(self.storage_dir.glob("*_state.json"))
             tapes = [p.name.replace("_state.json", "") for p in tape_files]
             
             if not tapes:
-                # Fallback if no state files found
                 results = self.collection.query(query_texts=[query], n_results=min(top_k * 4, 30))
                 if results.get('documents') and results['documents'][0]:
-                    docs = results['documents'][0]
-                    metas = results['metadatas'][0]
+                    docs.extend(results['documents'][0])
+                    metas.extend(results['metadatas'][0])
             else:
-                # Distribute the fetch budget evenly to prevent dense tapes from drowning out sparse tapes
                 per_tape_k = max(3, top_k)
-                
                 
                 def _fetch_tape(tape_name: str):
                     try:
@@ -115,8 +132,6 @@ class CassettePlayer:
                         logger.error(f"Error querying tape '{tape_name}': {e}")
                         return None
 
-                # Parallelize the queries to prevent O(N) timeout on massive tape libraries
-                # We use ThreadPoolExecutor because ChromaDB queries are I/O bound (waiting on DB)
                 with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
                     future_to_tape = {executor.submit(_fetch_tape, tape): tape for tape in tapes}
                     for future in concurrent.futures.as_completed(future_to_tape):
@@ -124,23 +139,17 @@ class CassettePlayer:
                         if res and res.get('documents') and res['documents'][0]:
                             docs.extend(res['documents'][0])
                             metas.extend(res['metadatas'][0])
-                
-                # Cap the global pool to prevent the Cross-Encoder from melting the CPU
-                MAX_POOL = 60
-                if len(docs) > MAX_POOL:
-                    docs = docs[:MAX_POOL]
-                    metas = metas[:MAX_POOL]
         else:
-            # Stage 1 (Local): Fetch Broad (Retrieve 4x more chunks, capped at 30 to save CPU)
+            # Stage 1 (Local): Fetch Standard content if we haven't already filled the quota with summaries
             fetch_k = min(top_k * 4, 30)
             results = self.collection.query(
                 query_texts=[query],
                 n_results=fetch_k,
-                where={"tape": self.loaded_cassette}
+                where={"$and": [{"tape": self.loaded_cassette}, {"type": "content"}]}
             )
             if results.get('documents') and results['documents'][0]:
-                docs = results['documents'][0]
-                metas = results['metadatas'][0]
+                docs.extend(results['documents'][0])
+                metas.extend(results['metadatas'][0])
         
         formatted_results = []
         if not docs:

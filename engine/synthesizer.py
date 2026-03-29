@@ -241,6 +241,45 @@ class CassetteSynthesizer:
             )
             return response.choices[0].message.content.strip()
 
+    def summarize(self, text: str, max_tokens: int = 4096) -> str:
+        """Generates a concise summary of the provided text for hierarchical RAG."""
+        if not self.client or not text.strip():
+            return ""
+
+        # If the document is very short, a summary is redundant.
+        if len(text.split()) < 100:
+            return text.strip()
+
+        # Use a highly strict, non-conversational prompt
+        sys_prompt = "You are a specialized document indexing engine. Your ONLY task is to write a concise, factual summary of the text provided. Do not use conversational filler, do not say 'Here is the summary', and do not ask for more information."
+        
+        truncated_text = text[:max_tokens * 4] 
+        
+        user_prompt = f"TEXT TO SUMMARIZE:\n{truncated_text}\n\nCONCISE SUMMARY:"
+
+        try:
+            if self.provider == "anthropic":
+                response = self.client.messages.create(
+                    model=self.model_name,
+                    max_tokens=1000,
+                    system=sys_prompt,
+                    messages=[{"role": "user", "content": user_prompt}]
+                )
+                return response.content[0].text.strip()
+            else:
+                response = self.client.chat.completions.create(
+                    model=self.model_name,
+                    messages=[
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_prompt}
+                    ],
+                    temperature=0.0, # Minimum temperature for factual summary
+                )
+                return response.choices[0].message.content.strip()
+        except Exception as e:
+            logger.error(f"Error during summarization: {e}")
+            return ""
+
     def generate_answer(self, query: str, context_chunks: List[dict], chat_history: Optional[List[Dict[str, str]]] = None, max_tokens: int = 8192) -> str:
         """
         Generates a response using the Universal API or Anthropic.

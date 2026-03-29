@@ -94,8 +94,12 @@ class CassetteRecorder:
         ext = file_path.suffix.lower()
         doc_parts = self._load_pdf(file_path) if ext == ".pdf" else self._load_text(file_path)
         
+        # Collect full text for summarization
+        full_text = "\n\n".join([part["text"] for part in doc_parts])
+
         result = {
             "file_name": file_name, 
+            "full_text": full_text,
             "ids": [], "documents": [], "metadatas": [],
             "parents": {}, # Map of parent_id -> parent_text
             "parent_metadatas": {} # Map of parent_id -> metadata
@@ -125,12 +129,13 @@ class CassetteRecorder:
                         "source": part["source"],
                         "page": part["page"],
                         "tape": tape_name,
-                        "parent_id": parent_id # normalized reference
+                        "parent_id": parent_id, # normalized reference
+                        "type": "content"
                     })
                     global_chunk_counter += 1
         return result
 
-    def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path, retry_failed: bool = False) -> None:
+    def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path, retry_failed: bool = False, synthesizer=None) -> None:
         if not data_path.exists():
             raise FileNotFoundError(f"Data path {data_path} does not exist.")
 
@@ -264,15 +269,34 @@ class CassetteRecorder:
                                 documents=result["documents"], 
                                 metadatas=result["metadatas"]
                             )
+                            
+                            # 3. Generate and store document summary if synthesizer is provided
+                            if synthesizer and result["full_text"].strip():
+                                logger.info(f"Hierarchical RAG: Generating global summary for '{file_name}'...")
+                                summary = synthesizer.summarize(result["full_text"])
+                                if summary:
+                                    summary_id = f"{tape_name}-{file_name}-summary"
+                                    collection.upsert(
+                                        ids=[summary_id],
+                                        documents=[f"GLOBAL SUMMARY OF {file_name}:\n{summary}"],
+                                        metadatas=[{
+                                            "source": file_name,
+                                            "page": 1,
+                                            "tape": tape_name,
+                                            "type": "summary"
+                                        }]
+                                    )
+                            
                             files_processed += 1
                             total_chunks += len(result["ids"])
                             
-                        # 3. Upsert the state hash into the SQLite-backed file collection
+                        # 4. Upsert the state hash into the SQLite-backed file collection
                         file_collection.upsert(
                             ids=[f"{tape_name}-{file_name}"],
                             documents=["file state"], # dummy doc
                             metadatas=[{"source": file_name, "hash": file_hash, "tape": tape_name}]
                         )
+
                             
                     except Exception as e:
                         error_msg = str(e)

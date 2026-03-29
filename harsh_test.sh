@@ -43,4 +43,7 @@ uv run cassette --vacuum
 echo -e "\n--- TEST 9: Playback (Fast Mode + Omni) ---"
 echo "exit" | uv run cassette --play --omni --fast --model gemma3:4b
 
+echo -e "\n--- TEST 10: Hierarchical Summarization ---"
+echo "summarize the content of sample.txt" | uv run cassette --play --tape harsh_tape --model gemma3:4b --fast
+
 echo -e "\n=== TESTS COMPLETED ==="

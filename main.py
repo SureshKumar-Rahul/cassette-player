@@ -248,21 +248,31 @@ def main():
         args.record = True
         args.play = True
 
+    # Initialize the synthesizer early so it can be used for hierarchical RAG during recording
+    # or for chat during playback.
+    synthesizer = None
+    if args.record or args.retry_failed or args.play or args.evaluate:
+        # Don't show the warming up message for silent evaluations unless verbose
+        if not args.evaluate or args.verbose:
+            console.print(f"[bold blue]Warming up {provider.capitalize()} engine...[/bold blue]")
+        
+        synthesizer = CassetteSynthesizer(provider=provider, model_name=model_name, api_base=api_base)
+        
+        # If synthesizer failed and we're NOT in auto-mode, we should stop
+        if synthesizer.client is None and not is_auto_mode:
+            return
+
     if args.evaluate:
         if CassetteEvaluator is None:
             logger.error("Evaluation dependencies are missing.")
             console.print("[bold red]Evaluation framework not installed![/bold red]")
-            console.print("The `--evaluate` command requires heavy data science libraries (Ragas, Pandas, Datasets).")
-            console.print("To install them, run: [bold cyan]uv tool install '.[eval]'[/bold cyan] or [bold cyan]uv pip install -e '.[eval]'[/bold cyan]")
             return
 
-        
         eval_file = Path(args.evaluate)
         
         with console.status("[bold blue]Loading Retrieval and Synthesis Engines for Evaluation...[/bold blue]"):
             player = CassettePlayer(use_reranker=not args.fast)
             player.insert_cassette(tape_name, cassette_dir)
-            synthesizer = CassetteSynthesizer(provider=provider, model_name=model_name, api_base=api_base)
             evaluator = CassetteEvaluator(provider=provider, model_name=model_name, api_base=api_base)
             
         evaluator.run_evaluation(eval_file, player, synthesizer)
@@ -274,7 +284,8 @@ def main():
         with console.status(f"[bold yellow]{action_msg} for tape: '{tape_name}'...[/bold yellow]", spinner="dots"):
             recorder = CassetteRecorder(chunk_size=args.chunk_size, chunk_overlap=args.chunk_overlap)
             try:
-                recorder.record_directory(tape_name, data_path, cassette_dir, retry_failed=args.retry_failed)
+                # Pass synthesizer to enable Hierarchical Summarization
+                recorder.record_directory(tape_name, data_path, cassette_dir, retry_failed=args.retry_failed, synthesizer=synthesizer)
                 logger.info(f"Recording complete! Tape '{tape_name}' is ready.")
             except FileNotFoundError as e:
                 logger.error(f"Data directory not found: {e}")
@@ -313,10 +324,7 @@ def main():
             logger.error(f"Unexpected error loading database: {e}", exc_info=True)
             return
         
-        console.print(f"[bold blue]Warming up {provider.capitalize()} engine...[/bold blue]")
-        synthesizer = CassetteSynthesizer(provider=provider, model_name=model_name, api_base=api_base)
-
-        if synthesizer.client is None:
+        if synthesizer is None or synthesizer.client is None:
             return
 
         chat_history = []
