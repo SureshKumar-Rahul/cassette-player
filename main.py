@@ -258,8 +258,8 @@ def main():
         
         synthesizer = CassetteSynthesizer(provider=provider, model_name=model_name, api_base=api_base)
         
-        # If synthesizer failed and we're NOT in auto-mode, we should stop
-        if synthesizer.client is None and not is_auto_mode:
+        # If synthesizer failed to initialize (e.g., user chose to exit or switch providers), we MUST stop immediately.
+        if synthesizer.client is None:
             return
 
     if args.evaluate:
