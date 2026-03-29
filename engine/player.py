@@ -99,9 +99,11 @@ class CassettePlayer:
         # HIERARCHICAL RAG: Try to fetch pre-computed summaries first for broad queries
         if is_broad:
             logger.debug(f"Broad query detected ('{query}'). Attempting Hierarchical Summary fetch...")
+            # Fetch a high number of summaries to capture as many documents in the tape as possible
+            fetch_k = max(15, top_k * 2) 
             summary_results = self.collection.query(
                 query_texts=[query],
-                n_results=max(3, top_k),
+                n_results=fetch_k,
                 where={"type": "summary"}
             )
             if summary_results.get('documents') and summary_results['documents'][0]:
@@ -114,19 +116,23 @@ class CassettePlayer:
             tapes = [p.name.replace("_state.json", "") for p in tape_files]
             
             if not tapes:
-                results = self.collection.query(query_texts=[query], n_results=min(top_k * 4, 30))
-                if results.get('documents') and results['documents'][0]:
-                    docs.extend(results['documents'][0])
-                    metas.extend(results['metadatas'][0])
+                # Only fallback to content if we aren't doing a broad summary search
+                if not is_broad:
+                    results = self.collection.query(query_texts=[query], n_results=min(top_k * 4, 30))
+                    if results.get('documents') and results['documents'][0]:
+                        docs.extend(results['documents'][0])
+                        metas.extend(results['metadatas'][0])
             else:
                 per_tape_k = max(3, top_k)
                 
                 def _fetch_tape(tape_name: str):
                     try:
+                        # If broad, we only want summaries. If not, we want content.
+                        where_clause = {"$and": [{"tape": tape_name}, {"type": "summary"}]} if is_broad else {"tape": tape_name}
                         return self.collection.query(
                             query_texts=[query],
                             n_results=per_tape_k,
-                            where={"tape": tape_name}
+                            where=where_clause
                         )
                     except Exception as e:
                         logger.error(f"Error querying tape '{tape_name}': {e}")
@@ -139,8 +145,8 @@ class CassettePlayer:
                         if res and res.get('documents') and res['documents'][0]:
                             docs.extend(res['documents'][0])
                             metas.extend(res['metadatas'][0])
-        else:
-            # Stage 1 (Local): Fetch Standard content if we haven't already filled the quota with summaries
+        elif not is_broad:
+            # Stage 1 (Local): Fetch Standard content ONLY if it's not a broad summary query
             fetch_k = min(top_k * 4, 30)
             results = self.collection.query(
                 query_texts=[query],
@@ -165,7 +171,7 @@ class CassettePlayer:
                 scored_chunks.append({
                     "text": meta.get("parent_text", doc),
                     "source": meta.get("source", "Unknown"),
-                    "page": meta.get("page", 1),
+                    "page": meta.get("page", "Global") if is_broad else meta.get("page", 1),
                     "tape": meta.get("tape", "Unknown"),
                     "rerank_score": float(score)
                 })
@@ -175,13 +181,13 @@ class CassettePlayer:
             
         else:
             # Fast Return (Use ChromaDB's native ANN distances if available, assuming they are ordered best to worst)
-            dists = results.get('distances')
+            dists = results.get('distances') if not is_broad else summary_results.get('distances')
             distances = dists[0] if dists else [0.0] * len(docs)
             for doc, meta, dist in zip(docs, metas, distances):
                 scored_chunks.append({
                     "text": meta.get("parent_text", doc),
                     "source": meta.get("source", "Unknown"),
-                    "page": meta.get("page", 1),
+                    "page": meta.get("page", "Global") if is_broad else meta.get("page", 1),
                     "tape": meta.get("tape", "Unknown"),
                     "rerank_score": -float(dist) # Invert distance since lower is better, but sorting requires highest
                 })
@@ -191,11 +197,14 @@ class CassettePlayer:
         # Deduplicate chunks based on text to prevent returning the same parent multiple times
         seen_texts = set()
         formatted_results = []
+        # If it's a broad query, we want to return more chunks to cover more documents (up to 15)
+        final_k = max(15, top_k) if is_broad else top_k
+        
         for chunk in scored_chunks:
             if chunk["text"] not in seen_texts:
                 seen_texts.add(chunk["text"])
                 formatted_results.append(chunk)
-                if len(formatted_results) >= top_k:
+                if len(formatted_results) >= final_k:
                     break
             
         return formatted_results
