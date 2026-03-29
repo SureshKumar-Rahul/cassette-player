@@ -83,9 +83,17 @@ You can run the full interactive RAG pipeline in default auto-mode:
 cassette
 ```
 
-**First Run Experience:**
-- By default, Cassette AI runs in **100% Air-Gapped Mode** using your local Ollama instance (default model: `llama3`). No data leaves your machine.
-- If you prefer to use Google's Gemini, OpenAI's ChatGPT, Anthropic's Claude, or Groq, run the tool with the `--provider` flag. It will securely prompt you for your key and save it to `~/.config/cassette-ai/config` with strict `600` permissions.
+**First Run Experience & API Keys:**
+Cassette AI defaults to **100% Air-Gapped Mode** using your local Ollama instance (default model: `llama3`). No data leaves your machine. However, if you prefer to use a cloud provider (OpenAI, Gemini, Anthropic, Groq), you can switch seamlessly using the `--provider` flag (e.g., `cassette --play --provider openai`).
+
+Cassette AI provides three secure ways to configure your API keys (e.g., `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`):
+
+1. **The Automatic Interactive Prompt (Easiest & Most Secure):**
+   If you run a command requiring a cloud provider and no key is found, Cassette AI will pause and securely prompt you in the terminal. Once entered, the key is saved to `~/.config/cassette-ai/config` with strict `600` (owner-only) permissions, so you never have to enter it again across any project.
+2. **Project-Specific `.env` File:**
+   Create a `.env` file in your current working directory and add your keys (e.g., `OPENAI_API_KEY="sk-..."`). Cassette AI automatically loads this on startup.
+3. **System Environment Variables:**
+   Export the key in your terminal session or CI/CD pipeline (e.g., `export ANTHROPIC_API_KEY="sk-ant-..."`).
 
 #### 🎛️ Advanced CLI Usage
 
