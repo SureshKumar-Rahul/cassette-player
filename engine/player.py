@@ -98,31 +98,46 @@ class CassettePlayer:
         
         # HIERARCHICAL RAG: Try to fetch pre-computed summaries first for broad queries
         if is_broad:
-            logger.debug(f"Broad query detected ('{query}'). Attempting Master Tape Summary fetch...")
+            logger.debug(f"Broad query detected ('{query}'). Attempting Hierarchical Summary fetch...")
             
-            # Step 1: Try to fetch the single Master Tape Summary
+            # Step 1: Fetch both the Master Summary AND individual document summaries
             tape_summary_results = self.collection.query(
                 query_texts=[query],
                 n_results=1,
                 where={"type": "tape_summary"}
             )
             
+            fetch_k = max(15, top_k * 2) 
+            doc_summary_results = self.collection.query(
+                query_texts=[query],
+                n_results=fetch_k,
+                where={"type": "summary"}
+            )
+
+            # Step 2: Intelligent Routing
+            # If the user specifically asks about the "tape", "all", or the master summary distance is incredibly close, use it.
+            # Otherwise, if they ask about "this document" or a specific topic, the individual document summary will have a much better distance score.
+            use_master = False
             if tape_summary_results.get('documents') and tape_summary_results['documents'][0]:
-                logger.info("✔ Master Tape Summary found! Bypassing exhaustive search.")
+                master_dist = tape_summary_results['distances'][0][0] if tape_summary_results.get('distances') else 999.0
+                best_doc_dist = doc_summary_results['distances'][0][0] if doc_summary_results.get('distances') and doc_summary_results['distances'][0] else 999.0
+                
+                # Check for explicit global keywords in the rewritten query
+                global_keywords = ["all documents", "the tape", "entire collection", "master summary"]
+                if any(kw in query.lower() for kw in global_keywords) or (master_dist < best_doc_dist):
+                    use_master = True
+
+            if use_master:
+                logger.info("✔ Master Tape Summary selected based on query context.")
                 docs.extend(tape_summary_results['documents'][0])
                 metas.extend(tape_summary_results['metadatas'][0])
-            else:
-                logger.debug("Master Tape Summary not found. Falling back to individual document summaries...")
-                # Step 2: Fallback to fetching a high number of document summaries if the master is missing
-                fetch_k = max(15, top_k * 2) 
-                summary_results = self.collection.query(
-                    query_texts=[query],
-                    n_results=fetch_k,
-                    where={"type": "summary"}
-                )
-                if summary_results.get('documents') and summary_results['documents'][0]:
-                    docs.extend(summary_results['documents'][0])
-                    metas.extend(summary_results['metadatas'][0])
+                # We need to set summary_results to tape_summary_results so the distance parsing later works
+                summary_results = tape_summary_results 
+            elif doc_summary_results.get('documents') and doc_summary_results['documents'][0]:
+                logger.debug("Specific document summary request detected. Fetching individual summaries...")
+                docs.extend(doc_summary_results['documents'][0])
+                metas.extend(doc_summary_results['metadatas'][0])
+                summary_results = doc_summary_results
 
         if omni and self.storage_dir:
             # Stage 1 (Omni): Federated Broad Fetch
@@ -199,11 +214,7 @@ class CassettePlayer:
             if not is_broad:
                 dists = results.get('distances')
             else:
-                # Need to check which summary result we actually used
-                try:
-                    dists = tape_summary_results.get('distances') if tape_summary_results.get('documents') else summary_results.get('distances')
-                except NameError:
-                    pass
+                dists = summary_results.get('distances')
                     
             distances = dists[0] if dists and dists[0] else [0.0] * len(docs)
             for doc, meta, dist in zip(docs, metas, distances):
