@@ -14,13 +14,13 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 
 # Install dependencies without installing the project itself
-RUN uv sync --frozen --no-install-project
+RUN uv sync --frozen --no-install-project --all-extras
 
 # Copy the rest of the source code
 COPY . .
 
 # Install the project (registers the 'cassette' CLI entrypoint)
-RUN uv sync --frozen
+RUN uv sync --frozen --all-extras
 
 # Set the entrypoint so the container behaves exactly like the CLI tool
 ENTRYPOINT ["uv", "run", "cassette"]
