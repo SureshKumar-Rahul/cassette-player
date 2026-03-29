@@ -71,6 +71,7 @@ class CassettePlayer:
         
         try:
             self.collection = client.get_collection(name=self.collection_name)
+            self.parent_collection = client.get_collection(name=config.get("storage", "parent_collection_name", "cassette_master_parents"))
         except Exception:
             raise FileNotFoundError(f"Unified database not found in {storage_dir}")
             
@@ -184,6 +185,18 @@ class CassettePlayer:
         if not docs:
             return formatted_results
 
+        # Retrieve Parent Contexts (The real power of Parent/Child splitting)
+        parent_ids = {meta.get("parent_id") for meta in metas if meta and meta.get("parent_id")}
+        parent_texts_map = {}
+        if parent_ids and hasattr(self, "parent_collection") and self.parent_collection:
+            try:
+                parent_res = self.parent_collection.get(ids=list(parent_ids))
+                if parent_res and parent_res.get("documents"):
+                    for p_id, p_doc in zip(parent_res["ids"], parent_res["documents"]):
+                        parent_texts_map[p_id] = p_doc
+            except Exception as e:
+                logger.error(f"Failed to fetch parent chunks: {e}")
+
         # Stage 2: Re-Rank Deep or Fast Return
         scored_chunks = []
         if self.use_reranker and self.reranker is not None:
@@ -191,8 +204,10 @@ class CassettePlayer:
             scores = self.reranker.predict(cross_inp)
             
             for doc, meta, score in zip(docs, metas, scores):
+                parent_id = meta.get("parent_id")
+                final_text = parent_texts_map.get(parent_id, doc) if parent_id else doc
                 scored_chunks.append({
-                    "text": meta.get("parent_text", doc),
+                    "text": final_text,
                     "source": meta.get("source", "Unknown"),
                     "page": meta.get("page", "Global") if is_broad else meta.get("page", 1),
                     "tape": meta.get("tape", "Unknown"),
@@ -212,8 +227,10 @@ class CassettePlayer:
                     
             distances = dists[0] if dists and dists[0] else [0.0] * len(docs)
             for doc, meta, dist in zip(docs, metas, distances):
+                parent_id = meta.get("parent_id")
+                final_text = parent_texts_map.get(parent_id, doc) if parent_id else doc
                 scored_chunks.append({
-                    "text": meta.get("parent_text", doc),
+                    "text": final_text,
                     "source": meta.get("source", "Unknown"),
                     "page": meta.get("page", "Global") if is_broad else meta.get("page", 1),
                     "tape": meta.get("tape", "Unknown"),
