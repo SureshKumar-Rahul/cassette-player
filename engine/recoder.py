@@ -1,18 +1,16 @@
 import os
 import re
-import json
 import hashlib
 import logging
 from pathlib import Path
 from typing import List, Dict, Any, Set
-from filelock import FileLock
 
 logger = logging.getLogger("CassetteAI")
 
 class CassetteRecorder:
     """
     Handles ingestion into a Unified Omni-Collection (V3 Architecture).
-    Supports Atomic State Saves with Concurrency Locks, True Sync, and Markdown Parsing.
+    Supports True Sync, Markdown Parsing, and Native DB State Tracking.
     """
     def __init__(
         self, 
@@ -23,10 +21,8 @@ class CassetteRecorder:
         chunk_size = chunk_size or config.get("ingestion", "chunk_size", 1000)
         chunk_overlap = chunk_overlap or config.get("ingestion", "chunk_overlap", 100)
         
-        # Lazy load heavy ML/Parsing dependencies to fix cold-start times
         from langchain_text_splitters import MarkdownTextSplitter
         
-        # Parent-Child Chunking Strategy
         self.parent_splitter = MarkdownTextSplitter(
             chunk_size=chunk_size, 
             chunk_overlap=chunk_overlap
@@ -38,6 +34,7 @@ class CassetteRecorder:
         
         self.collection_name = config.get("storage", "collection_name", "cassette_master")
         self.parent_collection_name = f"{self.collection_name}_parents"
+        self.file_collection_name = f"{self.collection_name}_files"
 
     def _sanitize_name(self, name: str) -> str:
         if not re.match(r"^[a-zA-Z0-9_-]+$", name):
@@ -58,18 +55,14 @@ class CassetteRecorder:
         import fitz
         pages_data = []
         try:
-            # Open document to get page count without loading layouts into RAM
             doc = fitz.open(file_path)
             total_pages = len(doc)
-            
-            # Process in strict batches to bound RAM usage (preventing OOM on massive PDFs)
             batch_size = 25 
             
             for start_idx in range(0, total_pages, batch_size):
                 end_idx = min(start_idx + batch_size, total_pages)
                 page_numbers = list(range(start_idx, end_idx))
                 
-                # Extract markdown only for this specific batch of pages
                 chunks = pymupdf4llm.to_markdown(doc, pages=page_numbers, page_chunks=True)
                 for chunk in chunks:
                     text = chunk.get("text", "")
@@ -90,15 +83,6 @@ class CassetteRecorder:
             return []
         except Exception as e:
             raise RuntimeError(f"Text encoding/reading failed: {e}")
-
-    def _save_state_atomically(self, state: dict, file_path: Path):
-        lock_path = file_path.with_suffix(".lock")
-        tmp_path = file_path.with_suffix(".tmp")
-        
-        with FileLock(str(lock_path), timeout=10):
-            with open(tmp_path, 'w', encoding='utf-8') as f:
-                json.dump(state, f, indent=4)
-            os.replace(tmp_path, file_path)
 
     def _process_file(self, file_name: str, file_path: Path, tape_name: str) -> dict:
         """Extracts text, parses Markdown/PDF, and splits into Parent/Child chunks."""
@@ -143,22 +127,14 @@ class CassetteRecorder:
 
     def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path, retry_failed: bool = False) -> None:
         import chromadb
+        import json
         if not data_path.exists():
             raise FileNotFoundError(f"Data path {data_path} does not exist.")
 
         tape_name = self._sanitize_name(tape_name)
         storage_dir.mkdir(parents=True, exist_ok=True)
         
-        state_file = storage_dir / f"{tape_name}_state.json"
         dlq_path = storage_dir / f"{tape_name}_ingestion_errors.json"
-        
-        state = {}
-        if state_file.exists():
-            try:
-                with open(state_file, 'r', encoding='utf-8') as f:
-                    state = json.load(f)
-            except json.JSONDecodeError:
-                pass
                 
         retry_targets = set()
         if retry_failed:
@@ -189,6 +165,19 @@ class CassetteRecorder:
         parent_collection = client.get_or_create_collection(
             name=self.parent_collection_name
         )
+        
+        # File Collection (Replaces state.json, uses SQLite native concurrency)
+        file_collection = client.get_or_create_collection(
+            name=self.file_collection_name
+        )
+        
+        # Load State from DB
+        try:
+            file_data = file_collection.get(where={"tape": tape_name}, include=["metadatas"])
+            state = {meta["source"]: meta["hash"] for meta in file_data.get("metadatas", [])} if file_data else {}
+        except Exception as e:
+            logger.warning(f"Could not load state from file collection: {e}")
+            state = {}
 
         from engine.config import config
         extensions = config.get("ingestion", "extensions", [".txt", ".md", ".pdf"])
@@ -207,12 +196,11 @@ class CassetteRecorder:
             deleted_files = [f for f in state.keys() if f not in disk_files]
             for deleted_file in deleted_files:
                 logger.info(f"True Sync: File '{deleted_file}' deleted from disk. Pruning from unified DB...")
-                # We must filter by source AND tape to be safe
                 collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
                 parent_collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
+                file_collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
                 del state[deleted_file]
                 pruned_files += 1
-                self._save_state_atomically(state, state_file)
 
         files_to_process = []
         for file_name, file_path in disk_files.items():
@@ -224,6 +212,7 @@ class CassetteRecorder:
                 logger.info(f"True Sync: File '{file_name}' was modified. Pruning old chunks...")
                 collection.delete(where={"$and": [{"source": file_name}, {"tape": tape_name}]})
                 parent_collection.delete(where={"$and": [{"source": file_name}, {"tape": tape_name}]})
+                # file_collection upsert will naturally overwrite the hash metadata
 
             files_to_process.append((file_name, file_path, file_hash))
 
@@ -232,7 +221,6 @@ class CassetteRecorder:
         import psutil
         
         failed_files = []
-        processed_since_save = 0
         
         if files_to_process:
             # 🧠 SMART WORKER SCALING: Prevent OOM Crashes
@@ -280,19 +268,17 @@ class CassetteRecorder:
                             files_processed += 1
                             total_chunks += len(result["ids"])
                             
-                        state[file_name] = file_hash
-                        processed_since_save += 1
-                        
-                        if processed_since_save >= 50:
-                            self._save_state_atomically(state, state_file)
-                            processed_since_save = 0
+                        # 3. Upsert the state hash into the SQLite-backed file collection
+                        file_collection.upsert(
+                            ids=[f"{tape_name}-{file_name}"],
+                            documents=["file state"], # dummy doc
+                            metadatas=[{"source": file_name, "hash": file_hash, "tape": tape_name}]
+                        )
                             
                     except Exception as e:
                         error_msg = str(e)
                         logger.error(f"Failed to process '{file_name}': {error_msg}")
                         failed_files.append({"file": file_name, "error": error_msg})
-
-            self._save_state_atomically(state, state_file)
             
             if failed_files:
                 dlq_path = storage_dir / f"{tape_name}_ingestion_errors.json"
