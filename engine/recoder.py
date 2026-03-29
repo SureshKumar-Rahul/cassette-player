@@ -180,13 +180,17 @@ class CassetteRecorder:
             files_to_process.append((file_name, file_path, file_hash))
 
         import concurrent.futures
+        import multiprocessing
         
         failed_files = []
         processed_since_save = 0
         
         if files_to_process:
-            logger.info(f"Parsing {len(files_to_process)} new/modified documents in parallel...")
-            with concurrent.futures.ThreadPoolExecutor() as executor:
+            # Calculate safe worker count to prevent RAM exhaustion (PyMuPDF4LLM is heavy)
+            workers = min(multiprocessing.cpu_count(), 6) if multiprocessing.cpu_count() else 4
+            logger.info(f"Parsing {len(files_to_process)} new/modified documents across {workers} CPU cores (Bypassing GIL)...")
+            
+            with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as executor:
                 future_to_file = {
                     executor.submit(self._process_file, file_name, file_path, tape_name): (file_name, file_hash)
                     for file_name, file_path, file_hash in files_to_process
