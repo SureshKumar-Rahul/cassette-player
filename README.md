@@ -32,6 +32,10 @@ The system is split into three primary engines:
     - Synthesizes natural language answers with explicit citations.
     - Uses **Conversational Query Rewriting** to intelligently answer follow-up questions.
 
+4.  **`CassetteEvaluator` (Scientific Testing):**
+    - Integrates with the **RAGAS** framework.
+    - Uses an "LLM-as-a-Judge" to mathematically score the pipeline on Context Precision, Context Recall, Faithfulness, and Answer Relevancy.
+
 ## 🚀 Quick Start
 
 ### 1. Installation
@@ -100,6 +104,10 @@ cassette --play --omni                         # Search across EVERY tape simult
 cassette --play --tape science --top-k 10      # Retrieve the top 10 chunks instead of 5
 cassette --play --max-tokens 16000             # Increase the dynamic token limit for massive context
 
+# Pipeline Management
+cassette --retry-failed --tape science         # Retry parsing only the files that failed previously (DLQ)
+cassette --evaluate tests.json --provider groq # Mathematically score the pipeline using Ragas
+
 # Universal Engine Selection
 cassette --provider groq --model llama3-70b-8192   # Use Groq Cloud
 cassette --provider anthropic --model claude-3-opus-20240229 # Use Anthropic
@@ -117,9 +125,10 @@ cassette --provider openai --api-base http://localhost:1234/v1 # Connect to a cu
 
 ## ✨ Key Features Implemented
 
+- **Scientific Evaluation (Ragas):** Use an LLM as a judge to mathematically score Context Precision, Recall, and Faithfulness. Prove your tuning adjustments work instead of relying on a "vibe check".
 - **Omni-Search (V3 Engine):** Vectors are unified into a single database. Use the `--omni` flag to shatter silos and search across your entire knowledge base instantly.
 - **Dynamic Context Windows:** Automatically uses `tiktoken` to estimate prompt sizes and gracefully truncate old chat history or low-ranked chunks to prevent silent OOM and LLM hallucination errors.
 - **Intelligent Parsing & Chunking:** Uses `pymupdf4llm` to extract complex PDFs (tables, columns) into structured Markdown. LangChain's `MarkdownTextSplitter` respects headers and tables, ensuring structural meaning isn't destroyed during embedding.
 - **True Sync & Upserts:** Edit or delete your documents and re-run. The system automatically detects missing files on your hard drive and prunes their ghost chunks from ChromaDB. Modified files are explicitly overwritten without duplicating data.
 - **Conversational Memory:** Cassette AI maintains a sliding window of your chat history and automatically rewrites follow-up queries for accurate context retrieval.
-- **Smart Offline Fallback:** Seamless integration with Ollama for 100% air-gapped, offline RAG generation. If Ollama is unresponsive or missing the model, it cleanly warns the user instead of crashing.
+- **Dead Letter Queue (DLQ):** If a corrupted PDF crashes the parser, the system logs it to a DLQ and continues. Users can recover gracefully with `--retry-failed` without re-indexing the entire directory.
