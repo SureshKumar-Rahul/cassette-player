@@ -101,15 +101,29 @@ class CassettePlayer:
             else:
                 # Distribute the fetch budget evenly to prevent dense tapes from drowning out sparse tapes
                 per_tape_k = max(3, top_k)
-                for tape in tapes:
-                    res = self.collection.query(
-                        query_texts=[query],
-                        n_results=per_tape_k,
-                        where={"tape": tape}
-                    )
-                    if res.get('documents') and res['documents'][0]:
-                        docs.extend(res['documents'][0])
-                        metas.extend(res['metadatas'][0])
+                
+                import concurrent.futures
+                
+                def _fetch_tape(tape_name: str):
+                    try:
+                        return self.collection.query(
+                            query_texts=[query],
+                            n_results=per_tape_k,
+                            where={"tape": tape_name}
+                        )
+                    except Exception as e:
+                        logger.error(f"Error querying tape '{tape_name}': {e}")
+                        return None
+
+                # Parallelize the queries to prevent O(N) timeout on massive tape libraries
+                # We use ThreadPoolExecutor because ChromaDB queries are I/O bound (waiting on DB)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+                    future_to_tape = {executor.submit(_fetch_tape, tape): tape for tape in tapes}
+                    for future in concurrent.futures.as_completed(future_to_tape):
+                        res = future.result()
+                        if res and res.get('documents') and res['documents'][0]:
+                            docs.extend(res['documents'][0])
+                            metas.extend(res['metadatas'][0])
                 
                 # Cap the global pool to prevent the Cross-Encoder from melting the CPU
                 MAX_POOL = 60
