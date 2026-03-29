@@ -313,8 +313,8 @@ def main():
             logger.error(f"Unexpected error loading database: {e}", exc_info=True)
             return
         
-        with console.status(f"[bold blue]Warming up {provider.capitalize()} engine...[/bold blue]"):
-            synthesizer = CassetteSynthesizer(provider=provider, model_name=model_name, api_base=api_base)
+        console.print(f"[bold blue]Warming up {provider.capitalize()} engine...[/bold blue]")
+        synthesizer = CassetteSynthesizer(provider=provider, model_name=model_name, api_base=api_base)
 
         if synthesizer.client is None:
             return
