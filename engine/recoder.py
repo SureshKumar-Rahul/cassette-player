@@ -55,14 +55,29 @@ class CassetteRecorder:
 
     def _load_pdf(self, file_path: Path) -> List[Dict[str, Any]]:
         import pymupdf4llm
+        import fitz
         pages_data = []
         try:
-            chunks = pymupdf4llm.to_markdown(str(file_path), page_chunks=True)
-            for chunk in chunks:
-                text = chunk.get("text", "")
-                if text and text.strip():
-                    page_num = chunk.get("metadata", {}).get("page_number", 1)
-                    pages_data.append({"text": text, "source": file_path.name, "page": page_num})
+            # Open document to get page count without loading layouts into RAM
+            doc = fitz.open(file_path)
+            total_pages = len(doc)
+            
+            # Process in strict batches to bound RAM usage (preventing OOM on massive PDFs)
+            batch_size = 25 
+            
+            for start_idx in range(0, total_pages, batch_size):
+                end_idx = min(start_idx + batch_size, total_pages)
+                page_numbers = list(range(start_idx, end_idx))
+                
+                # Extract markdown only for this specific batch of pages
+                chunks = pymupdf4llm.to_markdown(doc, pages=page_numbers, page_chunks=True)
+                for chunk in chunks:
+                    text = chunk.get("text", "")
+                    if text and text.strip():
+                        page_num = chunk.get("metadata", {}).get("page_number", 1)
+                        pages_data.append({"text": text, "source": file_path.name, "page": page_num})
+            
+            doc.close()
             return pages_data
         except Exception as e:
             raise RuntimeError(f"PyMuPDF4LLM parsing failed: {e}")
