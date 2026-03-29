@@ -126,7 +126,7 @@ class CassetteRecorder:
                     global_chunk_counter += 1
         return result
 
-    def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path) -> None:
+    def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path, retry_failed: bool = False) -> None:
         import chromadb
         if not data_path.exists():
             raise FileNotFoundError(f"Data path {data_path} does not exist.")
@@ -135,6 +135,8 @@ class CassetteRecorder:
         storage_dir.mkdir(parents=True, exist_ok=True)
         
         state_file = storage_dir / f"{tape_name}_state.json"
+        dlq_path = storage_dir / f"{tape_name}_ingestion_errors.json"
+        
         state = {}
         if state_file.exists():
             try:
@@ -142,6 +144,26 @@ class CassetteRecorder:
                     state = json.load(f)
             except json.JSONDecodeError:
                 pass
+                
+        retry_targets = set()
+        if retry_failed:
+            if not dlq_path.exists():
+                logger.info(f"No Dead Letter Queue found at {dlq_path}. Nothing to retry.")
+                return
+            try:
+                with open(dlq_path, 'r', encoding='utf-8') as f:
+                    failed_entries = json.load(f)
+                    retry_targets = {entry["file"] for entry in failed_entries}
+            except Exception as e:
+                logger.error(f"Could not read DLQ file: {e}")
+                return
+            if not retry_targets:
+                logger.info("DLQ is empty. Nothing to retry.")
+                return
+        else:
+            # Clear old DLQ on a fresh record run
+            if dlq_path.exists():
+                dlq_path.unlink()
                 
         client = chromadb.PersistentClient(path=str(storage_dir))
         # Child Collection (Vectors)
@@ -162,17 +184,20 @@ class CassetteRecorder:
         disk_files = {}
         for ext in extensions:
             for file_path in data_path.glob(f"*{ext}"):
+                if retry_failed and file_path.name not in retry_targets:
+                    continue
                 disk_files[file_path.name] = file_path
 
-        deleted_files = [f for f in state.keys() if f not in disk_files]
-        for deleted_file in deleted_files:
-            logger.info(f"True Sync: File '{deleted_file}' deleted from disk. Pruning from unified DB...")
-            # We must filter by source AND tape to be safe
-            collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
-            parent_collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
-            del state[deleted_file]
-            pruned_files += 1
-            self._save_state_atomically(state, state_file)
+        if not retry_failed:
+            deleted_files = [f for f in state.keys() if f not in disk_files]
+            for deleted_file in deleted_files:
+                logger.info(f"True Sync: File '{deleted_file}' deleted from disk. Pruning from unified DB...")
+                # We must filter by source AND tape to be safe
+                collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
+                parent_collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
+                del state[deleted_file]
+                pruned_files += 1
+                self._save_state_atomically(state, state_file)
 
         files_to_process = []
         for file_name, file_path in disk_files.items():

@@ -127,6 +127,7 @@ def main():
     from engine.config import config
     parser = argparse.ArgumentParser(description="📼 Cassette AI: Modular Local RAG System (V3 Omni-Engine)")
     parser.add_argument("--record", action="store_true", help="Record a new cassette from the data directory")
+    parser.add_argument("--retry-failed", action="store_true", help="Retry indexing files that previously failed (from the Dead Letter Queue)")
     parser.add_argument("--play", action="store_true", help="Play (chat with) an existing cassette")
     parser.add_argument("--tape", type=str, default="master_tape", help="Name of the cassette tape to use")
     parser.add_argument("--data-dir", type=str, default="raw_data", help="Directory containing raw documents to index")
@@ -200,7 +201,7 @@ def main():
         elif provider == "gemini":
             api_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
-    is_auto_mode = not args.record and not args.play and not args.list and not args.inspect and not args.evaluate
+    is_auto_mode = not args.record and not args.retry_failed and not args.play and not args.list and not args.inspect and not args.evaluate
     if is_auto_mode:
         args.record = True
         args.play = True
@@ -221,16 +222,25 @@ def main():
         evaluator.run_evaluation(eval_file, player, synthesizer)
         return
 
-    if args.record:
+    if args.record or args.retry_failed:
         # Lazy load engine modules
         from engine.recoder import CassetteRecorder
-        with console.status(f"[bold yellow]Checking documents for tape: '{tape_name}'...[/bold yellow]", spinner="dots"):
+        action_msg = "Retrying failed documents" if args.retry_failed else "Checking documents"
+        with console.status(f"[bold yellow]{action_msg} for tape: '{tape_name}'...[/bold yellow]", spinner="dots"):
             recorder = CassetteRecorder(chunk_size=args.chunk_size, chunk_overlap=args.chunk_overlap)
             try:
-                recorder.record_directory(tape_name, data_path, cassette_dir)
+                recorder.record_directory(tape_name, data_path, cassette_dir, retry_failed=args.retry_failed)
                 logger.info(f"Recording complete! Tape '{tape_name}' is ready.")
+            except FileNotFoundError as e:
+                logger.error(f"Data directory not found: {e}")
+                if not is_auto_mode:
+                    return
+            except OSError as e:
+                logger.error(f"Disk or IO Error during recording: {e}")
+                if not is_auto_mode:
+                    return
             except Exception as e:
-                logger.error(f"Recording failed: {e}")
+                logger.error(f"Unexpected error during recording: {e}", exc_info=True)
                 if not is_auto_mode:
                     return
 
