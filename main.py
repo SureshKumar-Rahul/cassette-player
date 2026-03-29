@@ -298,16 +298,3 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\n[dim]Ejecting tape. Goodbye![/dim]")
         sys.exit(0)
-: "assistant", "content": answer})
-                
-            except ValueError as e:
-                logger.error(f"Configuration or input error: {e}")
-            except Exception as e:
-                logger.error(f"Unexpected error during operation: {e}", exc_info=True)
-
-if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print("\n[dim]Ejecting tape. Goodbye![/dim]")
-        sys.exit(0)

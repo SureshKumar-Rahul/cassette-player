@@ -143,10 +143,9 @@ class CassetteRecorder:
         collection = client.get_or_create_collection(name=self.collection_name)
         
         # Parent Collection (Pure Storage, no embedding needed but we use a collection for consistency)
-        # We use a dummy embedding function for parents to save compute/space
+        # We don't specify an embedding function here to let Chroma use its default or skip it
         parent_collection = client.get_or_create_collection(
-            name=self.parent_collection_name,
-            embedding_function=lambda x: [0.0] * 384 # Dummy
+            name=self.parent_collection_name
         )
 
         from engine.config import config
