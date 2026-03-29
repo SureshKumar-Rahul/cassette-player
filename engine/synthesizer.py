@@ -8,6 +8,7 @@ import tiktoken
 from openai import OpenAI, APIConnectionError, RateLimitError, APIError
 from anthropic import Anthropic, APIConnectionError as AnthropicAPIConnectionError, RateLimitError as AnthropicRateLimitError, APIError as AnthropicAPIError
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+import json
 
 logger = logging.getLogger("CassetteAI")
 
@@ -82,8 +83,38 @@ class CassetteSynthesizer:
                 model_exists = any(m == self.model_name or m.startswith(f"{self.model_name}:") for m in available_models)
                 
                 if not model_exists:
-                    logger.error(f"Local model '{self.model_name}' is not installed in Ollama. Run: ollama run {self.model_name}")
-                    self.client = None # Prevent crashing during synthesis
+                    print(f"\n[!] Local model '{self.model_name}' is not installed in Ollama.")
+                    if available_models:
+                        print("Installed Ollama models:")
+                        for idx, m in enumerate(available_models, 1):
+                            print(f"  {idx}. {m}")
+                        print(f"  {len(available_models) + 1}. Switch to a Cloud Provider (OpenAI, Gemini, Anthropic)")
+                        print("  0. Exit")
+                        
+                        choice = input("\nSelect an option to fallback: ").strip()
+                        if choice.isdigit():
+                            choice_idx = int(choice)
+                            if 1 <= choice_idx <= len(available_models):
+                                self.model_name = available_models[choice_idx - 1]
+                                logger.info(f"Dynamically switched to available local model: {self.model_name}")
+                            elif choice_idx == len(available_models) + 1:
+                                print("\n[i] To use a cloud provider, restart the app with:")
+                                print("    cassette --play --provider <provider_name>")
+                                print("    (e.g., --provider openai, --provider gemini, --provider anthropic)")
+                                print("\n[i] API Keys:")
+                                print("    Cassette AI will automatically prompt you for your API key (e.g., OPENAI_API_KEY) and securely save it to ~/.config/cassette-ai/config if it's not already set in your environment or .env file.")
+                                self.client = None
+                            else:
+                                self.client = None
+                        else:
+                            self.client = None
+                    else:
+                        logger.error(f"Local model '{self.model_name}' is not installed, and no other local models were found.")
+                        print("Run: `ollama run llama3` (or your preferred model) in another terminal.")
+                        print("\nAlternatively, switch to a cloud provider by restarting with:")
+                        print("cassette --play --provider openai (or gemini/anthropic)")
+                        print("The app will securely prompt you for your API key if it's not configured.")
+                        self.client = None # Prevent crashing during synthesis
             except APIConnectionError as e:
                 logger.warning(f"Could not connect to local Ollama at {self.api_base}. Ensure the daemon is running. Details: {e}")
                 self.client = None
@@ -241,7 +272,6 @@ class CassetteSynthesizer:
             prompt_text = self._build_prompt(query, current_chunks)
             
             if current_history:
-                import json
                 clean_history = []
                 for msg in current_history:
                     role = "User_Input" if msg["role"] == "user" else "System_Output"

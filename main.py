@@ -11,11 +11,21 @@ from rich.markdown import Markdown
 from rich.prompt import Prompt
 from rich.table import Table
 from rich.logging import RichHandler
+try:
+    from engine.evaluator import CassetteEvaluator
+except ImportError:
+    CassetteEvaluator = None
+import warnings
+import chromadb
+import sqlite3
+from engine.config import config
+from engine.player import CassettePlayer
+from engine.synthesizer import CassetteSynthesizer
+from engine.recoder import CassetteRecorder
 
 console = Console()
 
 def setup_logging(verbose: bool):
-    import warnings
     # Suppress annoying ML library warnings (e.g., NVML, huggingface unauthenticated)
     warnings.filterwarnings("ignore", category=UserWarning)
     os.environ["TRANSFORMERS_VERBOSITY"] = "error"
@@ -42,7 +52,6 @@ def setup_logging(verbose: bool):
     logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
 
 def handle_list_tapes(cassette_dir: Path):
-    import chromadb
     logger = logging.getLogger("CassetteAI")
     if not cassette_dir.exists():
         logger.warning("No cassettes directory found. Tape library is empty.")
@@ -86,7 +95,6 @@ def handle_list_tapes(cassette_dir: Path):
         logger.error(f"Unexpected error reading tape library: {e}", exc_info=True)
 
 def handle_inspect_tape(tape_name: str, cassette_dir: Path):
-    import chromadb
     logger = logging.getLogger("CassetteAI")
     if not cassette_dir.exists():
         logger.error("Cassette directory not found.")
@@ -125,7 +133,6 @@ def handle_inspect_tape(tape_name: str, cassette_dir: Path):
 
 def handle_vacuum(cassette_dir: Path):
     """Physically purges deleted chunks from the underlying SQLite database."""
-    import sqlite3
     logger = logging.getLogger("CassetteAI")
     
     db_path = cassette_dir / "chroma.sqlite3"
@@ -155,7 +162,6 @@ def handle_vacuum(cassette_dir: Path):
         logger.error(f"Failed to vacuum database: {e}", exc_info=True)
 
 def main():
-    from engine.config import config
     parser = argparse.ArgumentParser(description="📼 Cassette AI: Modular Local RAG System (V3 Omni-Engine)")
     parser.add_argument("--record", action="store_true", help="Record a new cassette from the data directory")
     parser.add_argument("--retry-failed", action="store_true", help="Retry indexing files that previously failed (from the Dead Letter Queue)")
@@ -175,6 +181,7 @@ def main():
     # Visibility commands
     parser.add_argument("--list", action="store_true", help="List all available tapes in the library")
     parser.add_argument("--inspect", action="store_true", help="Inspect a specific tape to see which files are indexed")
+    parser.add_argument("--vacuum", action="store_true", help="Perform database maintenance: Physically purge deleted 'ghost' chunks and recover SSD space")
 
     # Evaluation
     parser.add_argument("--evaluate", type=str, metavar="FILE.json", help="Run a scientific RAGAS evaluation using the specified JSON test set")
@@ -242,17 +249,13 @@ def main():
         args.play = True
 
     if args.evaluate:
-        try:
-            from engine.evaluator import CassetteEvaluator
-        except ImportError:
+        if CassetteEvaluator is None:
             logger.error("Evaluation dependencies are missing.")
             console.print("[bold red]Evaluation framework not installed![/bold red]")
             console.print("The `--evaluate` command requires heavy data science libraries (Ragas, Pandas, Datasets).")
             console.print("To install them, run: [bold cyan]uv tool install '.[eval]'[/bold cyan] or [bold cyan]uv pip install -e '.[eval]'[/bold cyan]")
             return
 
-        from engine.player import CassettePlayer
-        from engine.synthesizer import CassetteSynthesizer
         
         eval_file = Path(args.evaluate)
         
@@ -267,7 +270,6 @@ def main():
 
     if args.record or args.retry_failed:
         # Lazy load engine modules
-        from engine.recoder import CassetteRecorder
         action_msg = "Retrying failed documents" if args.retry_failed else "Checking documents"
         with console.status(f"[bold yellow]{action_msg} for tape: '{tape_name}'...[/bold yellow]", spinner="dots"):
             recorder = CassetteRecorder(chunk_size=args.chunk_size, chunk_overlap=args.chunk_overlap)
@@ -276,6 +278,10 @@ def main():
                 logger.info(f"Recording complete! Tape '{tape_name}' is ready.")
             except FileNotFoundError as e:
                 logger.error(f"Data directory not found: {e}")
+                if not is_auto_mode:
+                    return
+            except ValueError as e:
+                logger.error(f"Invalid Configuration: {e}")
                 if not is_auto_mode:
                     return
             except OSError as e:
@@ -288,10 +294,8 @@ def main():
                     return
 
     if args.play:
-        from engine.player import CassettePlayer
-        from engine.synthesizer import CassetteSynthesizer
         with console.status("[bold blue]Initializing Playback Engine (loading Re-Ranker)...[/bold blue]", spinner="dots"):
-            player = CassettePlayer()
+            player = CassettePlayer(use_reranker=not args.fast)
         try:
             player.insert_cassette(tape_name, cassette_dir)
             
@@ -312,9 +316,12 @@ def main():
         with console.status(f"[bold blue]Warming up {provider.capitalize()} engine...[/bold blue]"):
             synthesizer = CassetteSynthesizer(provider=provider, model_name=model_name, api_base=api_base)
 
+        if synthesizer.client is None:
+            return
+
         chat_history = []
 
-        console.print(f"\n[bold cyan]Chat session started via {provider.capitalize()} ({model_name}). Type 'exit' to quit.[/bold cyan]")
+        console.print(f"\n[bold cyan]Chat session started via {provider.capitalize()} ({synthesizer.model_name}). Type 'exit' to quit.[/bold cyan]")
         while True:
             target_str = "[magenta]Omni-Search[/magenta]" if args.omni else f"[yellow]{tape_name}[/yellow]"
             query = Prompt.ask(f"\n[bold magenta]Ask Cassette AI[/bold magenta] (Tape: {target_str})")

@@ -4,6 +4,15 @@ import hashlib
 import logging
 from pathlib import Path
 from typing import List, Dict, Any, Set
+from engine.config import config
+from langchain_text_splitters import MarkdownTextSplitter
+import pymupdf4llm
+import fitz
+import chromadb
+import json
+import concurrent.futures
+import multiprocessing
+import psutil
 
 logger = logging.getLogger("CassetteAI")
 
@@ -17,11 +26,9 @@ class CassetteRecorder:
         chunk_size: int = None, 
         chunk_overlap: int = None
     ):
-        from engine.config import config
         chunk_size = chunk_size or config.get("ingestion", "chunk_size", 1000)
         chunk_overlap = chunk_overlap or config.get("ingestion", "chunk_overlap", 100)
         
-        from langchain_text_splitters import MarkdownTextSplitter
         
         self.parent_splitter = MarkdownTextSplitter(
             chunk_size=chunk_size, 
@@ -51,8 +58,6 @@ class CassetteRecorder:
         return hasher.hexdigest()
 
     def _load_pdf(self, file_path: Path) -> List[Dict[str, Any]]:
-        import pymupdf4llm
-        import fitz
         pages_data = []
         try:
             doc = fitz.open(file_path)
@@ -126,8 +131,6 @@ class CassetteRecorder:
         return result
 
     def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path, retry_failed: bool = False) -> None:
-        import chromadb
-        import json
         if not data_path.exists():
             raise FileNotFoundError(f"Data path {data_path} does not exist.")
 
@@ -179,7 +182,6 @@ class CassetteRecorder:
             logger.warning(f"Could not load state from file collection: {e}")
             state = {}
 
-        from engine.config import config
         extensions = config.get("ingestion", "extensions", [".txt", ".md", ".pdf"])
         files_processed = 0
         total_chunks = 0
@@ -216,9 +218,6 @@ class CassetteRecorder:
 
             files_to_process.append((file_name, file_path, file_hash))
 
-        import concurrent.futures
-        import multiprocessing
-        import psutil
         
         failed_files = []
         

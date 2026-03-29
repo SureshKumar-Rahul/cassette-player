@@ -5,6 +5,8 @@ import chromadb
 import logging
 from sentence_transformers import CrossEncoder
 import torch
+from engine.config import config
+import concurrent.futures
 
 logger = logging.getLogger("CassetteAI")
 
@@ -14,7 +16,6 @@ class CassettePlayer:
     Features Omni-Search and Optional Intelligent Re-Ranking.
     """
     def __init__(self, use_reranker: bool = True, reranker_model: str = None):
-        from engine.config import config
         self.collection = None
         self.loaded_cassette: str | None = None
         self.storage_dir: Path | None = None
@@ -102,7 +103,6 @@ class CassettePlayer:
                 # Distribute the fetch budget evenly to prevent dense tapes from drowning out sparse tapes
                 per_tape_k = max(3, top_k)
                 
-                import concurrent.futures
                 
                 def _fetch_tape(tape_name: str):
                     try:

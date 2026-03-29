@@ -1,0 +1,14 @@
+[
+  {
+    "question": "What is the purpose of Data Profiling in data integration?",
+    "ground_truth": "Data profiling is the process of examining the data available from an existing information source and collecting statistics or informative summaries about that data. Its purpose is to understand the structure, content, and quality of data before integration."
+  },
+  {
+    "question": "What is clustering in data mining?",
+    "ground_truth": "Clustering is the process of grouping a set of objects in such a way that objects in the same group (called a cluster) are more similar to each other than to those in other groups. It is a main task of exploratory data analysis."
+  },
+  {
+    "question": "Explain the core architecture of a Transformer model.",
+    "ground_truth": "The Transformer architecture relies entirely on attention mechanisms to draw global dependencies between input and output, eschewing recurrence and convolutions. Its core components include the encoder-decoder structure and multi-head self-attention."
+  }
+]

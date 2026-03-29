@@ -18,6 +18,12 @@ from ragas.metrics import (
 # Ragas currently requires LangChain wrappers to pass models into the evaluation pipeline
 from langchain_openai import ChatOpenAI
 from langchain_openai import OpenAIEmbeddings
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langchain_anthropic import ChatAnthropic
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from collections import defaultdict
 
 logger = logging.getLogger("CassetteAI")
 console = Console()
@@ -35,9 +41,6 @@ class CassetteEvaluator:
         # Ragas requires a "Judge" LLM and Embedding Model to score the outputs.
         # We wrap our configured provider into LangChain interfaces for Ragas.
         
-        from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-        from langchain_anthropic import ChatAnthropic
-        from langchain_google_genai import ChatGoogleGenAI
         
         # Determine the correct API key from environment
         key_name = f"{self.provider.upper()}_API_KEY" if self.provider != "openai" else "OPENAI_API_KEY"
@@ -57,7 +60,7 @@ class CassetteEvaluator:
                 temperature=0.0
             )
         elif self.provider == "gemini":
-            self.judge_llm = ChatGoogleGenAI(
+            self.judge_llm = ChatGoogleGenerativeAI(
                 model=model_name,
                 google_api_key=api_key,
                 temperature=0.0
@@ -79,16 +82,22 @@ class CassetteEvaluator:
                     api_key=api_key,
                     base_url=api_base
                 )
+            elif self.provider == "gemini":
+                # Gemini embedding model name often needs 'models/' prefix depending on the library version
+                self.judge_embeddings = GoogleGenerativeAIEmbeddings(
+                    model="models/text-embedding-004",
+                    google_api_key=api_key
+                )
             else:
-                # Default to nomic-embed-text for local/other providers to avoid crashing
-                self.judge_embeddings = OpenAIEmbeddings(
-                    model="nomic-embed-text",
-                    api_key="ollama",
-                    base_url="http://localhost:11434/v1"
+                # Default fallback for Ollama, Groq, etc. 
+                # Local generation models (like gemma, llama) often don't support embeddings.
+                # We use HuggingFace sentence-transformers since it's already a dependency.
+                self.judge_embeddings = HuggingFaceEmbeddings(
+                    model_name="all-MiniLM-L6-v2"
                 )
         except Exception:
-            logger.warning(f"Could not initialize custom embeddings for {provider}. Falling back to default.")
-            self.judge_embeddings = OpenAIEmbeddings()
+            logger.warning(f"Could not initialize custom embeddings for {self.provider}. Falling back to HuggingFace default.")
+            self.judge_embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 
     def run_evaluation(self, eval_file: Path, player, synthesizer) -> None:
         """
@@ -180,28 +189,39 @@ class CassetteEvaluator:
         table.add_column("Score (0.0 - 1.0)", justify="right")
         table.add_column("Meaning", style="dim")
 
-        scores = result.copy()
+        # In modern Ragas, the result is an EvaluationResult object with a .scores attribute
+        try:
+            # Try to get scores as a dict
+            scores = result.scores if hasattr(result, 'scores') else result
+            
+            # If scores is a list of dicts (per-question), average them
+            if isinstance(scores, list):
+                avg_scores = defaultdict(float)
+                for entry in scores:
+                    for k, v in entry.items():
+                        avg_scores[k] += v
+                for k in avg_scores:
+                    avg_scores[k] /= len(scores)
+                scores = avg_scores
 
-        table.add_row(
-            "Context Precision", 
-            f"{scores.get('context_precision', 0):.4f}", 
-            "Did we fetch the right chunks (Signal vs Noise)?"
-        )
-        table.add_row(
-            "Context Recall", 
-            f"{scores.get('context_recall', 0):.4f}", 
-            "Did we find all the chunks needed to answer the question?"
-        )
-        table.add_row(
-            "Faithfulness", 
-            f"{scores.get('faithfulness', 0):.4f}", 
-            "Did the LLM hallucinate, or stick strictly to the context?"
-        )
-        table.add_row(
-            "Answer Relevancy", 
-            f"{scores.get('answer_relevancy', 0):.4f}", 
-            "Did the LLM actually answer the user's specific question?"
-        )
+            metrics_map = {
+                "context_precision": "Did we fetch the right chunks (Signal vs Noise)?",
+                "context_recall": "Did we find all the chunks needed to answer the question?",
+                "faithfulness": "Did the LLM hallucinate, or stick strictly to the context?",
+                "answer_relevancy": "Did the LLM actually answer the user's specific question?"
+            }
+
+            for metric_id, meaning in metrics_map.items():
+                score = scores.get(metric_id, 0)
+                table.add_row(
+                    metric_id.replace("_", " ").title(),
+                    f"{float(score):.4f}",
+                    meaning
+                )
+        except Exception as e:
+            logger.error(f"Error formatting results table: {e}")
+            # Final fallback: just print what we have
+            console.print(result)
 
         console.print("\n")
         console.print(table)
