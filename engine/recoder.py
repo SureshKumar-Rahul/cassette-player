@@ -214,14 +214,26 @@ class CassetteRecorder:
 
         import concurrent.futures
         import multiprocessing
+        import psutil
         
         failed_files = []
         processed_since_save = 0
         
         if files_to_process:
-            # Calculate safe worker count to prevent RAM exhaustion (PyMuPDF4LLM is heavy)
-            workers = min(multiprocessing.cpu_count(), 6) if multiprocessing.cpu_count() else 4
-            logger.info(f"Parsing {len(files_to_process)} new/modified documents across {workers} CPU cores (Bypassing GIL)...")
+            # 🧠 SMART WORKER SCALING: Prevent OOM Crashes
+            # PyMuPDF4LLM layout analysis can spike RAM usage. 
+            # We estimate ~1.5GB - 2GB of RAM needed per heavy process.
+            available_ram_gb = psutil.virtual_memory().available / (1024**3)
+            
+            # Theoretical max based on CPU cores
+            cpu_cap = min(multiprocessing.cpu_count(), 8) if multiprocessing.cpu_count() else 4
+            # Strict safety cap based on free RAM (leaving 1GB buffer for the OS)
+            ram_cap = max(1, int((available_ram_gb - 1.0) / 2.0))
+            
+            workers = min(cpu_cap, ram_cap)
+            
+            logger.info(f"System Check: {available_ram_gb:.1f}GB RAM available.")
+            logger.info(f"Throttling ingestion to {workers} parallel workers to prevent OOM crash.")
             
             with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as executor:
                 future_to_file = {
