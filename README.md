@@ -43,8 +43,8 @@ The system is split into three primary engines:
 Ensure you have Python 3.11+ and the [uv](https://github.com/astral-sh/uv) package manager installed.
 
 ```bash
-# Clone the repository
-git clone https://github.com/SureshKumar-Rahul/cassette-player.git
+# Clone the repository (pulling the latest V3 architecture branch)
+git clone -b v2-chroma https://github.com/SureshKumar-Rahul/cassette-player.git
 cd cassette-player
 
 # Install globally as a lightweight CLI tool
