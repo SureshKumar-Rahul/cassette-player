@@ -78,10 +78,21 @@ class CassettePlayer:
 
     def _is_broad_query(self, query: str) -> bool:
         """Detects if the user is asking a broad/summarization query."""
-        broad_keywords = ["summarize", "summary", "overview", "what is this", "tell me about", "content", "about", "everything"]
+        broad_keywords = ["summarize", "summary", "overview", "what is this document", "tell me about this document", "content of", "everything about"]
         query_lower = query.lower().strip()
-        # If the query is very short or contains broad keywords, it's likely a summary request
-        return len(query_lower.split()) <= 4 or any(kw in query_lower for kw in broad_keywords)
+        
+        # If the query contains explicit broad keywords, flag it.
+        if any(kw in query_lower for kw in broad_keywords):
+            return True
+            
+        # Avoid flagging specific entity lookups (like "what is SPIDER" or "what is Word2Vec") as broad queries.
+        # If it's a short query but contains uppercase acronyms or specific nouns, it's likely a targeted search.
+        words = query.split()
+        if len(words) <= 3:
+            # If it's just "summary" or "overview"
+            if query_lower in ["summary", "overview", "what is this"]:
+                return True
+        return False
 
     def play(self, query: str, top_k: int = 5, omni: bool = False) -> List[Dict[str, Any]]:
         """
