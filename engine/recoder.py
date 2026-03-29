@@ -93,7 +93,8 @@ class CassetteRecorder:
         result = {
             "file_name": file_name, 
             "ids": [], "documents": [], "metadatas": [],
-            "parents": {} # Map of parent_id -> parent_text
+            "parents": {}, # Map of parent_id -> parent_text
+            "parent_metadatas": {} # Map of parent_id -> metadata
         }
         if not doc_parts:
             return result
@@ -105,6 +106,10 @@ class CassetteRecorder:
                 # Deterministic parent_id based on text hash to prevent duplication
                 parent_id = hashlib.md5(parent_text.encode('utf-8')).hexdigest()
                 result["parents"][parent_id] = parent_text
+                result["parent_metadatas"][parent_id] = {
+                    "source": part["source"],
+                    "tape": tape_name
+                }
                 
                 child_chunks = self.child_splitter.split_text(parent_text)
                 for chunk in child_chunks:
@@ -162,7 +167,9 @@ class CassetteRecorder:
         deleted_files = [f for f in state.keys() if f not in disk_files]
         for deleted_file in deleted_files:
             logger.info(f"True Sync: File '{deleted_file}' deleted from disk. Pruning from unified DB...")
+            # We must filter by source AND tape to be safe
             collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
+            parent_collection.delete(where={"$and": [{"source": deleted_file}, {"tape": tape_name}]})
             del state[deleted_file]
             pruned_files += 1
             self._save_state_atomically(state, state_file)
@@ -176,6 +183,7 @@ class CassetteRecorder:
             if file_name in state:
                 logger.info(f"True Sync: File '{file_name}' was modified. Pruning old chunks...")
                 collection.delete(where={"$and": [{"source": file_name}, {"tape": tape_name}]})
+                parent_collection.delete(where={"$and": [{"source": file_name}, {"tape": tape_name}]})
 
             files_to_process.append((file_name, file_path, file_hash))
 
@@ -204,10 +212,11 @@ class CassetteRecorder:
                             # 1. Upsert unique parents first
                             parent_ids = list(result["parents"].keys())
                             parent_texts = list(result["parents"].values())
+                            parent_metas = list(result["parent_metadatas"].values())
                             parent_collection.upsert(
                                 ids=parent_ids,
                                 documents=parent_texts,
-                                metadatas=[{"tape": tape_name}] * len(parent_ids)
+                                metadatas=parent_metas
                             )
 
                             # 2. Upsert children (normalized)
