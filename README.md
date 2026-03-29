@@ -47,8 +47,11 @@ Ensure you have Python 3.11+ and the [uv](https://github.com/astral-sh/uv) packa
 git clone https://github.com/SureshKumar-Rahul/cassette-player.git
 cd cassette-player
 
-# Install globally as a CLI tool
+# Install globally as a lightweight CLI tool
 uv tool install .
+
+# Optional: If you want to use the scientific --evaluate command, install with the [eval] flag:
+# uv tool install '.[eval]'
 ```
 
 #### 🐳 Docker Installation (Alternative)

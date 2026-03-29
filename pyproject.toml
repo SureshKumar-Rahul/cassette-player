@@ -7,25 +7,31 @@ requires-python = ">=3.11"
 dependencies = [
     "anthropic>=0.86.0",
     "chromadb>=1.5.5",
-    "datasets>=4.8.4",
     "filelock>=3.25.2",
-    "langchain>=1.2.12",
-    "langchain-anthropic>=1.4.0",
-    "langchain-google-genai>=4.2.1",
     "langchain-text-splitters>=1.1.1",
     "openai>=2.30.0",
-    "pandas>=3.0.1",
     "pathlib>=1.0.1",
     "psutil>=7.2.2",
     "pymupdf4llm>=1.27.2.2",
-    "pytest>=9.0.2",
-    "pytest-mock>=3.15.1",
     "python-dotenv>=1.2.2",
-    "ragas>=0.4.3",
     "rich>=14.3.3",
     "sentence-transformers>=5.3.0",
     "tenacity>=9.1.4",
     "tiktoken>=0.12.0",
+]
+
+[project.optional-dependencies]
+eval = [
+    "datasets>=4.8.4",
+    "langchain>=1.2.12",
+    "langchain-anthropic>=1.4.0",
+    "langchain-google-genai>=4.2.1",
+    "pandas>=3.0.1",
+    "ragas>=0.4.3",
+]
+dev = [
+    "pytest>=9.0.2",
+    "pytest-mock>=3.15.1",
 ]
 
 [project.scripts]

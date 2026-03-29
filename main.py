@@ -207,7 +207,15 @@ def main():
         args.play = True
 
     if args.evaluate:
-        from engine.evaluator import CassetteEvaluator
+        try:
+            from engine.evaluator import CassetteEvaluator
+        except ImportError:
+            logger.error("Evaluation dependencies are missing.")
+            console.print("[bold red]Evaluation framework not installed![/bold red]")
+            console.print("The `--evaluate` command requires heavy data science libraries (Ragas, Pandas, Datasets).")
+            console.print("To install them, run: [bold cyan]uv tool install '.[eval]'[/bold cyan] or [bold cyan]uv pip install -e '.[eval]'[/bold cyan]")
+            return
+
         from engine.player import CassettePlayer
         from engine.synthesizer import CassetteSynthesizer
         
