@@ -271,7 +271,11 @@ class CassetteRecorder:
             logger.info(f"System Check: {available_ram_gb:.1f}GB RAM available.")
             logger.info(f"Throttling ingestion to {workers} parallel workers to prevent OOM crash.")
             
-            with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as executor:
+            with concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers,
+                mp_context=multiprocessing.get_context("spawn"),
+                max_tasks_per_child=1
+            ) as executor:
                 future_to_file = {
                     executor.submit(self._process_file, file_name, file_path, tape_name): (file_name, file_hash)
                     for file_name, file_path, file_hash in files_to_process

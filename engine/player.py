@@ -204,6 +204,13 @@ class CassettePlayer:
             cross_inp = [[query, doc] for doc in docs]
             scores = self.reranker.predict(cross_inp)
             
+            # Explicitly free memory, crucial for Apple Silicon (MPS) to prevent RAM ballooning
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+                torch.mps.empty_cache()
+            
             for doc, meta, score in zip(docs, metas, scores):
                 parent_id = meta.get("parent_id")
                 final_text = parent_texts_map.get(parent_id, doc) if parent_id else doc
