@@ -5,10 +5,6 @@ import logging
 from pathlib import Path
 from typing import List, Dict, Any, Set
 from engine.config import config
-from langchain_text_splitters import MarkdownTextSplitter
-import pymupdf4llm
-import fitz
-import chromadb
 import json
 import concurrent.futures
 import multiprocessing
@@ -26,6 +22,7 @@ class CassetteRecorder:
         chunk_size: int = None, 
         chunk_overlap: int = None
     ):
+        from langchain_text_splitters import MarkdownTextSplitter
         chunk_size = chunk_size or config.get("ingestion", "chunk_size", 1000)
         chunk_overlap = chunk_overlap or config.get("ingestion", "chunk_overlap", 100)
         
@@ -58,6 +55,8 @@ class CassetteRecorder:
         return hasher.hexdigest()
 
     def _load_pdf(self, file_path: Path) -> List[Dict[str, Any]]:
+        import pymupdf4llm
+        import fitz
         pages_data = []
         try:
             doc = fitz.open(file_path)
@@ -135,7 +134,37 @@ class CassetteRecorder:
                     global_chunk_counter += 1
         return result
 
+    def _get_available_memory_gb(self) -> float:
+        """Correctly detects available RAM even inside Docker containers (cgroups)."""
+        # Try to get container memory limit (cgroup v2)
+        try:
+            with open("/sys/fs/cgroup/memory.max", "r") as f:
+                limit = f.read().strip()
+                if limit != "max":
+                    limit_bytes = int(limit)
+                    # Get current usage
+                    with open("/sys/fs/cgroup/memory.current", "r") as f_usage:
+                        usage_bytes = int(f_usage.read().strip())
+                    return max(0.0, (limit_bytes - usage_bytes) / (1024**3))
+        except (FileNotFoundError, ValueError):
+            pass
+
+        # Fallback to cgroup v1
+        try:
+            with open("/sys/fs/cgroup/memory/memory.limit_in_bytes", "r") as f:
+                limit_bytes = int(f.read().strip())
+                if limit_bytes < 9223372036854771712: # Check if it's not a ridiculously large number (no limit)
+                    with open("/sys/fs/cgroup/memory/memory.usage_in_bytes", "r") as f_usage:
+                        usage_bytes = int(f_usage.read().strip())
+                    return max(0.0, (limit_bytes - usage_bytes) / (1024**3))
+        except (FileNotFoundError, ValueError):
+            pass
+
+        # Default fallback to psutil (might return host info in Docker)
+        return psutil.virtual_memory().available / (1024**3)
+
     def record_directory(self, tape_name: str, data_path: Path, storage_dir: Path, retry_failed: bool = False, synthesizer=None) -> None:
+        import chromadb
         if not data_path.exists():
             raise FileNotFoundError(f"Data path {data_path} does not exist.")
 
@@ -230,7 +259,7 @@ class CassetteRecorder:
             # 🧠 SMART WORKER SCALING: Prevent OOM Crashes
             # PyMuPDF4LLM layout analysis can spike RAM usage. 
             # We estimate ~1.5GB - 2GB of RAM needed per heavy process.
-            available_ram_gb = psutil.virtual_memory().available / (1024**3)
+            available_ram_gb = self._get_available_memory_gb()
             
             # Theoretical max based on CPU cores
             cpu_cap = min(multiprocessing.cpu_count(), 8) if multiprocessing.cpu_count() else 4

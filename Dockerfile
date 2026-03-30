@@ -1,29 +1,37 @@
-FROM python:3.11-slim
+# Build stage
+FROM python:3.11-slim AS builder
 
-# Install system dependencies required for building C++ extensions (like hnswlib for ChromaDB)
+# Install system dependencies required for building C++ extensions
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Install uv package manager directly from astral-sh
+# Install uv
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
-# Copy dependency definitions first to leverage Docker layer caching
+# Copy dependency definitions
 COPY pyproject.toml uv.lock ./
 
-# Install dependencies without installing the project itself
-RUN uv sync --frozen --no-install-project --all-extras
+# Install core dependencies into a virtual environment
+# We DON'T install --all-extras to save ~2GB of space and significant RAM
+RUN uv sync --frozen --no-install-project
 
-# Copy the rest of the source code
+# Final stage
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Copy the virtual environment and uv from the builder
+COPY --from=builder /app/.venv /app/.venv
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+# Copy the source code
 COPY . .
 
-# Install the project (registers the 'cassette' CLI entrypoint)
-RUN uv sync --frozen --all-extras
-
-# Set the entrypoint so the container behaves exactly like the CLI tool
+# Set the entrypoint
 ENTRYPOINT ["uv", "run", "cassette"]
 
-# Default to showing the help menu if no arguments are passed
+# Default to help
 CMD ["--help"]

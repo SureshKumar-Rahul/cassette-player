@@ -11,10 +11,6 @@ from rich.markdown import Markdown
 from rich.prompt import Prompt
 from rich.table import Table
 from rich.logging import RichHandler
-try:
-    from engine.evaluator import CassetteEvaluator
-except ImportError:
-    CassetteEvaluator = None
 import warnings
 import chromadb
 import sqlite3
@@ -263,8 +259,10 @@ def main():
             return
 
     if args.evaluate:
-        if CassetteEvaluator is None:
-            logger.error("Evaluation dependencies are missing.")
+        try:
+            from engine.evaluator import CassetteEvaluator
+        except ImportError:
+            logger.error("Evaluation dependencies are missing. Run: 'uv sync --all-extras' to install them.")
             console.print("[bold red]Evaluation framework not installed![/bold red]")
             return
 

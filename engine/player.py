@@ -3,8 +3,6 @@ from pathlib import Path
 from typing import List, Dict, Any
 import chromadb
 import logging
-from sentence_transformers import CrossEncoder
-import torch
 from engine.config import config
 import concurrent.futures
 
@@ -29,6 +27,9 @@ class CassettePlayer:
 
     def _initialize_reranker(self, model_name: str):
         """Initializes the Cross-Encoder and warns if running on a slow CPU."""
+        from sentence_transformers import CrossEncoder
+        import torch
+
         device = "cpu"
         device_name = "CPU"
         
