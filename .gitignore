@@ -16,3 +16,7 @@ raw_data/
 # Secrets and Environment Variables
 .env
 .env.*
+
+ARCHITECTURE_JOURNEY.md
+
+cassette_ai_session.md
