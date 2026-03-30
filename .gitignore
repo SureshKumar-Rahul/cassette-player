@@ -17,6 +17,7 @@ raw_data/
 .env
 .env.*
 
-ARCHITECTURE_JOURNEY.md
 
 cassette_ai_session.md
+ARCHITECTURE_JOURNEY.md
+GEMINI.md
