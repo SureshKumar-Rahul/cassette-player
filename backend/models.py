@@ -48,6 +48,11 @@ class AskRequest(CamelModel):
     query: str
     tape_ids: list[str] | None = None
     chat_history: list[ChatHistoryEntry] | None = None
+    omni_mode: bool = False
+    top_k: int = 5
+    use_hyde: bool = False
+    use_reranker: bool = True
+    max_tokens: int = 8192
 
 
 class AskResponse(CamelModel):

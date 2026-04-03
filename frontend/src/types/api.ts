@@ -51,6 +51,24 @@ export interface AskRequest {
   tapeIds?: string[]
   /** Optional: prior conversation turns for context-aware rewriting */
   chatHistory?: Pick<ChatMessage, 'role' | 'content'>[]
+  /** Search across all tapes regardless of toggle state */
+  omniMode?: boolean
+  /** Number of context chunks to retrieve */
+  topK?: number
+  /** Generate a hypothetical answer for better semantic retrieval */
+  useHyde?: boolean
+  /** Use Cross-Encoder re-ranking (false = fast vector-only mode) */
+  useReranker?: boolean
+  /** Maximum prompt token window */
+  maxTokens?: number
+}
+
+export interface SearchConfig {
+  omniMode: boolean
+  topK: number
+  useHyde: boolean
+  useReranker: boolean
+  maxTokens: number
 }
 
 export interface AskResponse {

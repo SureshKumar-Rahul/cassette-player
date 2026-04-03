@@ -1,11 +1,54 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AnimatePresence } from 'framer-motion'
+import { AnimatePresence, motion } from 'framer-motion'
 import { fetchProviders, switchProvider } from '../api/client'
 import { useToast } from '../hooks/useToast'
+import { useCassetteEngine } from '../hooks/useCassetteEngine'
 import ModalBackdrop from './ModalBackdrop'
+
+function ToggleSwitch({ label, description, value, onChange }) {
+  return (
+    <button
+      onClick={() => onChange(!value)}
+      className="w-full flex items-center justify-between p-3 rounded-xl border border-white/5 bg-surface-container-lowest hover:border-white/10 transition-all duration-200"
+    >
+      <div className="flex flex-col items-start">
+        <span className="text-[10px] font-headline font-bold uppercase tracking-wider">{label}</span>
+        {description && (
+          <span className="text-[8px] font-headline text-on-surface-variant/40 uppercase tracking-wider mt-0.5">{description}</span>
+        )}
+      </div>
+      <div className={`w-8 h-4 rounded-full flex items-center px-1 transition-colors duration-300 ${value ? 'bg-primary/20' : 'bg-white/5'}`}>
+        <motion.div
+          animate={{ x: value ? 14 : 0 }}
+          transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+          className={`w-2.5 h-2.5 rounded-full ${value ? 'bg-primary shadow-[0_0_5px_#00ffff]' : 'bg-white/20'}`}
+        />
+      </div>
+    </button>
+  )
+}
+
+function NumericInput({ label, value, onChange, min, max, step = 1 }) {
+  return (
+    <div className="flex items-center justify-between p-3 rounded-xl border border-white/5 bg-surface-container-lowest">
+      <span className="text-[10px] font-headline font-bold uppercase tracking-wider">{label}</span>
+      <input
+        type="number"
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        min={min}
+        max={max}
+        step={step}
+        className="w-20 bg-surface-container border border-white/5 rounded-lg px-2 py-1.5 text-sm font-body text-on-surface text-right focus:outline-none focus:border-primary/40 transition-all duration-200"
+      />
+    </div>
+  )
+}
 
 export default function SettingsModal({ isOpen, onClose, onSaved }) {
   const toast = useToast()
+  const { searchConfig, actions } = useCassetteEngine()
+  const [localConfig, setLocalConfig] = useState(searchConfig)
   const [providers, setProviders] = useState(null)
   const [selectedProvider, setSelectedProvider] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
@@ -14,6 +57,7 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
 
   useEffect(() => {
     if (!isOpen) return
+    setLocalConfig(searchConfig)
     // Guard: don't re-fetch if we already have data
     if (providers) return
 
@@ -69,6 +113,7 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
     setSaving(true)
     try {
       const result = await switchProvider(selectedProvider, selectedModel)
+      actions.setSearchConfig(localConfig)
       toast.success(`Switched to ${result.provider} / ${result.model}`)
       onSaved?.()
     } catch {
@@ -187,6 +232,41 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
                       </span>
                     </div>
                   )}
+                </div>
+                {/* Search Architecture */}
+                <div className="pt-3 border-t border-white/5">
+                  <label className="text-[10px] font-headline text-on-surface-variant/60 uppercase tracking-widest mb-3 block">
+                    Search Architecture
+                  </label>
+                  <div className="space-y-2">
+                    <ToggleSwitch
+                      label="Hypothetical Embeddings (HyDE)"
+                      description="LLM generates a hypothetical answer for better retrieval"
+                      value={localConfig.useHyde}
+                      onChange={(v) => setLocalConfig((c) => ({ ...c, useHyde: v }))}
+                    />
+                    <ToggleSwitch
+                      label="Neural Re-Ranking"
+                      description="Cross-Encoder re-ranks results for precision"
+                      value={localConfig.useReranker}
+                      onChange={(v) => setLocalConfig((c) => ({ ...c, useReranker: v }))}
+                    />
+                    <NumericInput
+                      label="Default Top-K"
+                      value={localConfig.topK}
+                      onChange={(v) => setLocalConfig((c) => ({ ...c, topK: Math.max(1, Math.min(50, v)) }))}
+                      min={1}
+                      max={50}
+                    />
+                    <NumericInput
+                      label="Context Limit (Max Tokens)"
+                      value={localConfig.maxTokens}
+                      onChange={(v) => setLocalConfig((c) => ({ ...c, maxTokens: Math.max(1024, Math.min(32768, v)) }))}
+                      min={1024}
+                      max={32768}
+                      step={1024}
+                    />
+                  </div>
                 </div>
               </>
             )}

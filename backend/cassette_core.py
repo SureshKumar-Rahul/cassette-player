@@ -453,8 +453,13 @@ class CassetteEngine:
         query: str,
         tape_ids: list[str] | None = None,
         chat_history: list[dict] | None = None,
+        omni_mode: bool = False,
+        top_k: int = 5,
+        use_hyde: bool = False,
+        use_reranker: bool = True,
+        max_tokens: int = 8192,
     ) -> dict:
-        """Full RAG: rewrite → classify → retrieve → generate."""
+        """Full RAG: rewrite → HyDE → classify → retrieve → generate."""
         if self.synthesizer is None or self.synthesizer.client is None:
             return {
                 "answer": "[!] No LLM provider configured. Go to settings to select a provider.",
@@ -471,7 +476,7 @@ class CassetteEngine:
 
         # Determine which tapes to search
         loaded = self.get_loaded_tape_ids()
-        if tape_ids:
+        if not omni_mode and tape_ids:
             loaded = [t for t in tape_ids if t in loaded]
 
         if not loaded:
@@ -487,27 +492,36 @@ class CassetteEngine:
         if history_dicts:
             search_query = self.synthesizer.rewrite_query(query, history_dicts)
 
+        # HyDE: generate a hypothetical answer and use it for retrieval
+        if use_hyde:
+            search_query = self.synthesizer.generate_hyde(search_query)
+
         # Intent classification
         intent = self.synthesizer.classify_intent(search_query)
 
-        # Retrieval — use omni mode to search across all loaded tapes
-        use_omni = len(loaded) > 1
+        # Toggle reranker on the player if needed
+        if self.player.use_reranker != use_reranker:
+            self.player.use_reranker = use_reranker
+
+        # Retrieval
+        use_omni = omni_mode or len(loaded) > 1
         results = self.player.play(
             search_query,
-            top_k=config.get("retrieval", "top_k", 5),
+            top_k=top_k,
             omni=use_omni,
             intent=intent,
         )
 
-        # Filter results to only loaded tapes
-        results = [r for r in results if r.get("tape") in loaded]
+        # Filter results to loaded tapes (skip filter in omni mode — search all)
+        if not omni_mode:
+            results = [r for r in results if r.get("tape") in loaded]
 
         # Generation
         answer = self.synthesizer.generate_answer(
             query,
             results,
             chat_history=history_dicts,
-            max_tokens=config.get("synthesis", "max_tokens", 8192),
+            max_tokens=max_tokens,
         )
 
         source_tapes = list({r.get("tape", "unknown") for r in results})

@@ -1,8 +1,10 @@
+import { motion } from 'framer-motion'
 import { useCassetteEngine } from '../hooks/useCassetteEngine'
 import MemoryCard from './MemoryCard'
 
 export default function Sidebar({ isOpen, onClose, onCreateTape }) {
-  const { tapes, togglingIds, actions } = useCassetteEngine()
+  const { tapes, togglingIds, searchConfig, actions } = useCassetteEngine()
+  const omniActive = searchConfig.omniMode
 
   return (
     <>
@@ -37,8 +39,41 @@ export default function Sidebar({ isOpen, onClose, onCreateTape }) {
           </p>
         </div>
 
+        {/* Omni-Search toggle */}
+        <div className="px-4 pb-2">
+          <button
+            onClick={() => actions.setSearchConfig((prev) => ({ ...prev, omniMode: !prev.omniMode }))}
+            className={`w-full flex items-center justify-between p-3 rounded-xl border transition-all duration-300 ${
+              omniActive
+                ? 'border-primary/40 bg-primary/5 shadow-[0_0_20px_rgba(0,255,255,0.1)]'
+                : 'border-white/5 bg-surface-container hover:border-white/15'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <span className={`material-symbols-outlined text-[18px] transition-colors duration-300 ${omniActive ? 'text-primary' : 'text-on-surface-variant/50'}`}>
+                travel_explore
+              </span>
+              <span className="text-[10px] font-headline font-bold uppercase tracking-widest">
+                Omni-Search
+              </span>
+            </div>
+            <div className={`w-8 h-4 rounded-full flex items-center px-1 transition-colors duration-300 ${omniActive ? 'bg-primary/20' : 'bg-white/5'}`}>
+              <motion.div
+                animate={{ x: omniActive ? 14 : 0 }}
+                transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                className={`w-2.5 h-2.5 rounded-full ${omniActive ? 'bg-primary shadow-[0_0_5px_#00ffff]' : 'bg-white/20'}`}
+              />
+            </div>
+          </button>
+          {omniActive && (
+            <p className="text-[8px] font-headline text-primary/40 uppercase tracking-widest mt-1 px-1">
+              Searching across all tapes
+            </p>
+          )}
+        </div>
+
         {/* Card list */}
-        <nav className="flex-1 px-4 overflow-y-auto flex flex-col gap-4 py-2 custom-scrollbar">
+        <nav className={`flex-1 px-4 overflow-y-auto flex flex-col gap-4 py-2 custom-scrollbar transition-opacity duration-300 ${omniActive ? 'opacity-30 pointer-events-none' : ''}`}>
           {tapes.map((tape) => (
             <MemoryCard
               key={tape.id}

@@ -248,5 +248,10 @@ async def ask(request: AskRequest):
         query=request.query,
         tape_ids=request.tape_ids,
         chat_history=history,
+        omni_mode=request.omni_mode,
+        top_k=request.top_k,
+        use_hyde=request.use_hyde,
+        use_reranker=request.use_reranker,
+        max_tokens=request.max_tokens,
     )
     return result

@@ -29,9 +29,20 @@ function uid() {
 
 // ─── Provider ───
 
+const DEFAULT_SEARCH_CONFIG = {
+  omniMode: false,
+  topK: 5,
+  useHyde: false,
+  useReranker: true,
+  maxTokens: 8192,
+}
+
 export function CassetteEngineProvider({ children }) {
   const toast = useToast()
   const bootedRef = useRef(false)
+
+  // ── Search config ──
+  const [searchConfig, setSearchConfig] = useState(DEFAULT_SEARCH_CONFIG)
 
   // ── Status ──
   const [status, setStatus] = useState(null)
@@ -161,6 +172,7 @@ export function CassetteEngineProvider({ children }) {
           query: text,
           tapeIds: loadedTapeIds,
           chatHistory: historySlice,
+          ...searchConfig,
         })
 
         const aiMsg = {
@@ -191,7 +203,7 @@ export function CassetteEngineProvider({ children }) {
         abortRef.current = null
       }
     },
-    [chat, tapes, isInferring, toast],
+    [chat, tapes, isInferring, toast, searchConfig],
   )
 
   // ── Boot sequence — fetch status + tapes silently on mount ──
@@ -213,7 +225,8 @@ export function CassetteEngineProvider({ children }) {
     isInferring,
     togglingIds,
     ingestingTapes,
-    actions: { toggleModule, sendMessage, refreshStatus, refreshTapes, startIngestionPolling },
+    searchConfig,
+    actions: { toggleModule, sendMessage, refreshStatus, refreshTapes, startIngestionPolling, setSearchConfig },
   }
 
   return <EngineContext.Provider value={value}>{children}</EngineContext.Provider>
