@@ -2,7 +2,11 @@
 
 import asyncio
 import logging
+import warnings
 from contextlib import asynccontextmanager
+
+# Suppress leaked semaphore warning from ProcessPoolExecutor on shutdown
+warnings.filterwarnings("ignore", message="resource_tracker:.*leaked semaphore")
 
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
