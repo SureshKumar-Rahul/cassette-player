@@ -137,28 +137,40 @@ class CassetteEngine:
             logger.warning(f"Player init deferred (no tapes yet): {e}")
             self.player = None
 
-    def _init_synthesizer(self) -> None:
+    def _init_synthesizer(self, retries: int = 3) -> None:
         """Create a CassetteSynthesizer for the active provider/model.
 
         The CLI synthesizer may call input() when a model isn't found.
         We redirect stdin to prevent that from blocking the server.
+        Retries on connection errors (e.g., Ollama slow to start).
         """
+        import time
+
         api_base = self._resolve_api_base(self.provider)
         original_stdin = sys.stdin
-        try:
-            sys.stdin = io.StringIO("")  # EOF any interactive prompts
-            self.synthesizer = CassetteSynthesizer(
-                provider=self.provider,
-                model_name=self.model,
-                api_base=api_base,
-            )
-            if self.synthesizer.client is None:
-                logger.warning(f"Synthesizer client is None for {self.provider}. LLM calls will fail.")
-        except Exception as e:
-            logger.error(f"Failed to init synthesizer: {e}")
-            self.synthesizer = None
-        finally:
-            sys.stdin = original_stdin
+
+        for attempt in range(1, retries + 1):
+            try:
+                sys.stdin = io.StringIO("")  # EOF any interactive prompts
+                self.synthesizer = CassetteSynthesizer(
+                    provider=self.provider,
+                    model_name=self.model,
+                    api_base=api_base,
+                )
+                if self.synthesizer.client is None:
+                    logger.warning(f"Synthesizer client is None for {self.provider}. LLM calls will fail.")
+                return  # success
+            except (ConnectionError, OSError) as e:
+                logger.warning(f"Synthesizer init attempt {attempt}/{retries} failed: {e}")
+                self.synthesizer = None
+                if attempt < retries:
+                    time.sleep(1)
+            except Exception as e:
+                logger.error(f"Failed to init synthesizer: {e}")
+                self.synthesizer = None
+                return  # non-retryable
+            finally:
+                sys.stdin = original_stdin
 
     @staticmethod
     def _resolve_api_base(provider: str) -> str:

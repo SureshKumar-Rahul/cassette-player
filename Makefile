@@ -11,7 +11,7 @@
 
 SHELL := /bin/bash
 .ONESHELL:
-.PHONY: dev init stop clean preflight
+.PHONY: dev init stop clean clean-sys preflight
 
 # ─── User-configurable defaults ───
 
@@ -59,7 +59,7 @@ dev: preflight stop
 		echo "All processes stopped."; \
 	}; \
 	trap cleanup INT TERM HUP EXIT; \
-	cd backend && uv run uvicorn server:app --reload --host 127.0.0.1 --port $(BACKEND_PORT) & \
+	cd backend && exec uv run python -m uvicorn server:app --reload --reload-delay 2.0 --host 127.0.0.1 --port $(BACKEND_PORT) & \
 	BACKEND_PID=$$!; \
 	cd frontend && npm run dev -- --port $(FRONTEND_PORT) & \
 	FRONTEND_PID=$$!; \
@@ -142,3 +142,16 @@ clean: stop
 	@echo "── Cleaning generated artifacts ──"
 	@rm -rf backend/.pytest_cache backend/__pycache__ backend/cassettes
 	@echo "Clean."
+
+clean-sys: stop
+	@echo "── Nuclear system cleanup ──"
+	@pkill -f "uvicorn server:app" 2>/dev/null && echo "  Killed uvicorn" || echo "  No uvicorn found"
+	@pkill -f "vite" 2>/dev/null && echo "  Killed vite" || echo "  No vite found"
+	@sem_count=$$(ls /dev/shm/sem.* 2>/dev/null | wc -l); \
+	if [ "$$sem_count" -gt 0 ]; then \
+		echo "  Removing $$sem_count leaked semaphore(s)..."; \
+		rm -f /dev/shm/sem.*; \
+	else \
+		echo "  No leaked semaphores found"; \
+	fi
+	@echo "── System clean ──"

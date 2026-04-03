@@ -2,21 +2,24 @@
 
 import asyncio
 import logging
-import multiprocessing
 import os
+import signal
 import warnings
 from contextlib import asynccontextmanager
 
 # Suppress leaked semaphore warning from ProcessPoolExecutor on shutdown.
-# Must be set via env var so the resource_tracker subprocess inherits it.
 os.environ["PYTHONWARNINGS"] = "ignore::UserWarning:multiprocessing.resource_tracker"
 warnings.filterwarnings("ignore", category=UserWarning, module="multiprocessing.resource_tracker")
+
+# Pre-flight: kill zombies and clean semaphores before any imports touch the port
+from preflight import perform_cleanup
+perform_cleanup()
 
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from cassette_core import CassetteEngine
-from database import init_db
+from database import engine as db_engine, init_db
 from models import (
     AskRequest,
     AskResponse,
@@ -37,12 +40,55 @@ from storage_provider import LocalStorageProvider
 logger = logging.getLogger("CassetteAI")
 
 storage = LocalStorageProvider()
+engine = CassetteEngine()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # ── Startup ──
     init_db()
+    logger.info("Cassette AI server started.")
+
+    # Register signal handlers for immediate graceful shutdown
+    # Guarded: signal handlers can only be set in the main thread
+    try:
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, lambda s=sig: asyncio.create_task(_shutdown(s, loop)))
+    except (RuntimeError, NotImplementedError):
+        pass  # test context or Windows — skip signal registration
+
     yield
+
+    # ── Shutdown ──
+    logger.info("Shutting down — releasing resources...")
+
+    # Dispose SQLAlchemy connection pool
+    db_engine.dispose()
+
+    # Release the Cross-Encoder reranker model and CUDA/MPS memory
+    if engine.player and engine.player.reranker is not None:
+        del engine.player.reranker
+        engine.player.reranker = None
+
+    # Release synthesizer client
+    if engine.synthesizer:
+        engine.synthesizer.client = None
+
+    # Flush pending async tasks
+    await asyncio.sleep(0.1)
+
+    logger.info("Cleanup complete.")
+
+
+async def _shutdown(sig: signal.Signals, loop: asyncio.AbstractEventLoop):
+    """Handle SIGINT/SIGTERM by cancelling all running tasks."""
+    logger.info(f"Received {sig.name} — initiating shutdown...")
+    tasks = [t for t in asyncio.all_tasks(loop) if t is not asyncio.current_task()]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    loop.stop()
 
 
 app = FastAPI(title="Cassette AI", version="0.3.0", lifespan=lifespan)
@@ -53,8 +99,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-engine = CassetteEngine()
 
 
 # ── System ──
