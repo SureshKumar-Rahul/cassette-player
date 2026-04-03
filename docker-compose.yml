@@ -4,13 +4,15 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      # Persist ChromaDB vectors across restarts
-      - ./cassettes:/app/cassettes
       # Persist SQLite ingestion task DB
-      - backend-data:/app/data
+      - ./backend/cassette.db:/app/cassette.db
+      # Persist uploaded files
+      - ./backend/data/uploads:/app/data/uploads
+      # Persist ChromaDB vectors
+      - ./backend/cassettes:/app/cassettes
       # Raw documents for directory-based ingestion
       - ./raw_data:/app/raw_data
-      # Host config for API keys
+      # Host config for API keys (read-only)
       - ~/.config/cassette-ai:/root/.config/cassette-ai:ro
     environment:
       - DATABASE_URL=sqlite:///./cassette.db
@@ -18,15 +20,14 @@ services:
       - UPLOAD_DIR=data/uploads
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    stop_grace_period: 15s
     restart: unless-stopped
 
   frontend:
     build: ./frontend
     ports:
-      - "80:80"
+      - "5173:80"
     depends_on:
       - backend
+    stop_grace_period: 15s
     restart: unless-stopped
-
-volumes:
-  backend-data:
