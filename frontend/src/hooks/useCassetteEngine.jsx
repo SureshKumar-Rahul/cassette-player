@@ -31,6 +31,7 @@ function uid() {
 
 export function CassetteEngineProvider({ children }) {
   const toast = useToast()
+  const bootedRef = useRef(false)
 
   // ── Status ──
   const [status, setStatus] = useState(null)
@@ -53,7 +54,7 @@ export function CassetteEngineProvider({ children }) {
       const data = await fetchTapes()
       setTapes(data)
     } catch {
-      toast.error('Failed to load memory modules')
+      if (bootedRef.current) toast.error('Failed to load memory modules')
     }
   }, [toast])
 
@@ -193,10 +194,11 @@ export function CassetteEngineProvider({ children }) {
     [chat, tapes, isInferring, toast],
   )
 
-  // ── Boot sequence — fetch status + tapes on mount ──
+  // ── Boot sequence — fetch status + tapes on mount (suppress toasts) ──
   useEffect(() => {
-    refreshStatus()
-    refreshTapes()
+    Promise.allSettled([refreshStatus(), refreshTapes()]).then(() => {
+      bootedRef.current = true
+    })
   }, [refreshStatus, refreshTapes])
 
   // ── Context value ──
