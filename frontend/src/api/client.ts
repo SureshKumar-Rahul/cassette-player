@@ -5,6 +5,7 @@ import type {
   TapeModule,
   TapeToggleResponse,
   TapeStatus,
+  TapeEvaluation,
   ProviderList,
   AskRequest,
   AskResponse,
@@ -175,6 +176,15 @@ export async function uploadToTape(tapeName: string, files: File[]): Promise<voi
   await client.post(`/tapes/${tapeName}/upload`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   })
+}
+
+export async function triggerEvaluation(tapeId: string): Promise<void> {
+  await client.post(`/tapes/${tapeId}/evaluate`)
+}
+
+export async function fetchEvaluation(tapeId: string): Promise<TapeEvaluation> {
+  const { data } = await client.get<TapeEvaluation>(`/tapes/${tapeId}/evaluation`)
+  return data
 }
 
 export async function askQuestion(request: AskRequest): Promise<AskResponse> {

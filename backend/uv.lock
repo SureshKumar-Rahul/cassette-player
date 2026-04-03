@@ -299,10 +299,15 @@ source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "chromadb" },
+    { name = "datasets" },
     { name = "fastapi" },
     { name = "filelock" },
+    { name = "langchain" },
+    { name = "langchain-anthropic" },
+    { name = "langchain-google-genai" },
     { name = "langchain-text-splitters" },
     { name = "openai" },
+    { name = "pandas" },
     { name = "pathlib" },
     { name = "psutil" },
     { name = "pydantic-settings" },
@@ -311,6 +316,7 @@ dependencies = [
     { name = "pytest-mock" },
     { name = "python-dotenv" },
     { name = "python-multipart" },
+    { name = "ragas" },
     { name = "reportlab" },
     { name = "rich" },
     { name = "sentence-transformers" },
@@ -325,28 +331,20 @@ dev = [
     { name = "pytest" },
     { name = "pytest-mock" },
 ]
-eval = [
-    { name = "datasets" },
-    { name = "langchain" },
-    { name = "langchain-anthropic" },
-    { name = "langchain-google-genai" },
-    { name = "pandas" },
-    { name = "ragas" },
-]
 
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=0.86.0" },
     { name = "chromadb", specifier = ">=1.5.5" },
-    { name = "datasets", marker = "extra == 'eval'", specifier = ">=4.8.4" },
+    { name = "datasets", specifier = ">=4.8.4" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "filelock", specifier = ">=3.25.2" },
-    { name = "langchain", marker = "extra == 'eval'", specifier = ">=1.2.12" },
-    { name = "langchain-anthropic", marker = "extra == 'eval'", specifier = ">=1.4.0" },
-    { name = "langchain-google-genai", marker = "extra == 'eval'", specifier = ">=4.2.1" },
+    { name = "langchain", specifier = ">=1.2.12" },
+    { name = "langchain-anthropic", specifier = ">=1.4.0" },
+    { name = "langchain-google-genai", specifier = ">=4.2.1" },
     { name = "langchain-text-splitters", specifier = ">=1.1.1" },
     { name = "openai", specifier = ">=2.30.0" },
-    { name = "pandas", marker = "extra == 'eval'", specifier = ">=3.0.1" },
+    { name = "pandas", specifier = ">=3.0.1" },
     { name = "pathlib", specifier = ">=1.0.1" },
     { name = "psutil", specifier = ">=7.2.2" },
     { name = "pydantic-settings", specifier = ">=2.7.0" },
@@ -357,7 +355,7 @@ requires-dist = [
     { name = "pytest-mock", marker = "extra == 'dev'", specifier = ">=3.15.1" },
     { name = "python-dotenv", specifier = ">=1.2.2" },
     { name = "python-multipart", specifier = ">=0.0.22" },
-    { name = "ragas", marker = "extra == 'eval'", specifier = ">=0.4.3" },
+    { name = "ragas", specifier = ">=0.4.3" },
     { name = "reportlab", specifier = ">=4.4.10" },
     { name = "rich", specifier = ">=14.3.3" },
     { name = "sentence-transformers", specifier = ">=5.3.0" },
@@ -366,7 +364,7 @@ requires-dist = [
     { name = "tiktoken", specifier = ">=0.12.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
 ]
-provides-extras = ["eval", "dev"]
+provides-extras = ["dev"]
 
 [[package]]
 name = "certifi"

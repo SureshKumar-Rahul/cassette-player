@@ -11,7 +11,14 @@ from pathlib import Path
 
 import chromadb
 
-from database import create_task, get_latest_task, update_task_status
+from database import (
+    create_evaluation,
+    create_task,
+    get_latest_evaluation,
+    get_latest_task,
+    update_evaluation,
+    update_task_status,
+)
 from engine.config import config
 from engine.player import CassettePlayer
 from engine.recoder import CassetteRecorder
@@ -281,6 +288,163 @@ class CassetteEngine:
     def ingest_files(self, tape_name: str, file_dir: str) -> None:
         """Blocking ingestion from an upload temp dir — meant to be called via asyncio.to_thread."""
         self.ingest_directory(tape_name, file_dir)
+
+    # ── Evaluation (called from background thread) ──
+
+    def start_evaluation(self, tape_name: str) -> None:
+        """Create a pending evaluation record in the database."""
+        create_evaluation(tape_name)
+
+    def run_evaluation(self, tape_name: str) -> None:
+        """Blocking RAGAS evaluation — meant to be called via asyncio.to_thread.
+
+        Generates synthetic test questions from the tape's content,
+        runs them through the RAG pipeline, and scores with RAGAS.
+        """
+        update_evaluation(tape_name, "running")
+        try:
+            if self.player is None or self.synthesizer is None or self.synthesizer.client is None:
+                raise RuntimeError("Player or synthesizer not initialized")
+
+            # Retrieve a sample of chunks from the tape for synthetic question generation
+            client = chromadb.PersistentClient(path=str(self.cassette_dir))
+            collection = client.get_collection(name=self.collection_name)
+            data = collection.get(
+                where={"$and": [{"tape": tape_name}, {"type": "content"}]},
+                include=["documents"],
+                limit=20,
+            )
+            chunks = data.get("documents", []) if data else []
+            if not chunks:
+                raise RuntimeError(f"No content chunks found for tape '{tape_name}'")
+
+            # Generate synthetic Q&A pairs from the chunks
+            test_pairs = self._generate_test_pairs(chunks[:10])
+            if not test_pairs:
+                raise RuntimeError("Failed to generate test questions")
+
+            # Run each through the RAG pipeline
+            questions, answers, contexts, ground_truths = [], [], [], []
+            for pair in test_pairs:
+                q = pair["question"]
+                gt = pair["ground_truth"]
+
+                results = self.player.play(q, top_k=5, omni=False, intent="SPECIFIC")
+                results = [r for r in results if r.get("tape") == tape_name]
+                retrieved_chunks = [r["text"] for r in results]
+
+                ans = self.synthesizer.generate_answer(q, results, max_tokens=2048)
+
+                questions.append(q)
+                ground_truths.append(gt)
+                answers.append(ans)
+                contexts.append(retrieved_chunks)
+
+            # Run RAGAS scoring
+            from collections import defaultdict
+
+            from datasets import Dataset
+            from ragas import evaluate as ragas_evaluate
+            from ragas.metrics import answer_relevancy, context_precision, faithfulness
+
+            dataset = Dataset.from_dict({
+                "question": questions,
+                "answer": answers,
+                "contexts": contexts,
+                "ground_truth": ground_truths,
+            })
+
+            # Build judge LLM + embeddings using the existing evaluator pattern
+            api_base = self._resolve_api_base(self.provider)
+            from engine.evaluator import CassetteEvaluator
+            evaluator = CassetteEvaluator(
+                provider=self.provider,
+                model_name=self.model,
+                api_base=api_base,
+            )
+
+            result = ragas_evaluate(
+                dataset=dataset,
+                metrics=[faithfulness, answer_relevancy, context_precision],
+                llm=evaluator.judge_llm,
+                embeddings=evaluator.judge_embeddings,
+                raise_exceptions=False,
+            )
+
+            # Extract scores
+            scores = result.scores if hasattr(result, "scores") else result
+            if isinstance(scores, list):
+                avg = defaultdict(float)
+                for entry in scores:
+                    for k, v in entry.items():
+                        avg[k] += v
+                for k in avg:
+                    avg[k] /= len(scores)
+                scores = avg
+
+            update_evaluation(
+                tape_name,
+                "complete",
+                faithfulness=float(scores.get("faithfulness", 0)),
+                answer_relevancy=float(scores.get("answer_relevancy", 0)),
+                context_precision=float(scores.get("context_precision", 0)),
+            )
+            logger.info(f"Evaluation complete for tape '{tape_name}'")
+
+        except Exception as e:
+            logger.error(f"Evaluation failed for tape '{tape_name}': {e}")
+            update_evaluation(tape_name, "failed", error_message=str(e))
+
+    def _generate_test_pairs(self, chunks: list[str]) -> list[dict]:
+        """Use the LLM to generate synthetic Q&A pairs from chunk text."""
+        if not self.synthesizer or not self.synthesizer.client:
+            return []
+
+        combined = "\n\n---\n\n".join(chunks[:5])
+        prompt = (
+            "Generate exactly 3 question-answer pairs from the text below. "
+            "Return ONLY valid JSON: [{\"question\": \"...\", \"ground_truth\": \"...\"}]\n\n"
+            f"TEXT:\n{combined[:4000]}"
+        )
+
+        try:
+            if self.synthesizer.provider == "anthropic":
+                resp = self.synthesizer.client.messages.create(
+                    model=self.synthesizer.model_name,
+                    max_tokens=1000,
+                    messages=[{"role": "user", "content": prompt}],
+                )
+                raw = resp.content[0].text
+            else:
+                resp = self.synthesizer.client.chat.completions.create(
+                    model=self.synthesizer.model_name,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.0,
+                )
+                raw = resp.choices[0].message.content
+
+            import json
+            # Extract JSON from response (handle markdown code fences)
+            raw = raw.strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[1].rsplit("```", 1)[0]
+            return json.loads(raw)
+        except Exception as e:
+            logger.error(f"Failed to generate test pairs: {e}")
+            return []
+
+    def get_evaluation(self, tape_name: str) -> dict | None:
+        """Return the latest evaluation scores for a tape."""
+        ev = get_latest_evaluation(tape_name)
+        if not ev:
+            return None
+        return {
+            "status": ev.status,
+            "faithfulness": ev.faithfulness,
+            "answer_relevancy": ev.answer_relevancy,
+            "context_precision": ev.context_precision,
+            "error": ev.error_message,
+        }
 
     # ── RAG pipeline (synchronous for now) ──
 

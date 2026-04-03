@@ -83,6 +83,16 @@ export interface TapeStatus {
   error?: string | null
 }
 
+// ─── Evaluation ───
+
+export interface TapeEvaluation {
+  status: 'pending' | 'running' | 'complete' | 'failed'
+  faithfulness?: number | null
+  answerRelevancy?: number | null
+  contextPrecision?: number | null
+  error?: string | null
+}
+
 // ─── Error ───
 
 export interface ApiError {

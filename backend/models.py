@@ -106,3 +106,14 @@ class IngestionStatusResponse(CamelModel):
 class TapeStatusResponse(CamelModel):
     status: str
     error: str | None = None
+
+
+# ─── Evaluation ───
+
+
+class EvaluationResponse(CamelModel):
+    status: str
+    faithfulness: float | None = None
+    answer_relevancy: float | None = None
+    context_precision: float | None = None
+    error: str | None = None

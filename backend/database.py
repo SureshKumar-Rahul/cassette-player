@@ -20,6 +20,19 @@ class TapeIngestionTask(SQLModel, table=True):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+class TapeEvaluation(SQLModel, table=True):
+    __tablename__ = "tape_evaluations"
+
+    eval_id: str = Field(default_factory=lambda: str(uuid.uuid4()), primary_key=True)
+    tape_name: str = Field(index=True)
+    status: str = Field(default="pending")  # pending | running | complete | failed
+    faithfulness: float | None = Field(default=None)
+    answer_relevancy: float | None = Field(default=None)
+    context_precision: float | None = Field(default=None)
+    error_message: str | None = Field(default=None)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
 # ─── Engine ───
 
 engine = create_engine(
@@ -70,5 +83,52 @@ def get_latest_task(tape_name: str) -> TapeIngestionTask | None:
             select(TapeIngestionTask)
             .where(TapeIngestionTask.tape_name == tape_name)
             .order_by(TapeIngestionTask.created_at.desc())
+        )
+        return session.exec(stmt).first()
+
+
+# ─── Evaluation helpers ───
+
+
+def create_evaluation(tape_name: str) -> TapeEvaluation:
+    with get_session() as session:
+        ev = TapeEvaluation(tape_name=tape_name, status="pending")
+        session.add(ev)
+        session.commit()
+        session.refresh(ev)
+        return ev
+
+
+def update_evaluation(
+    tape_name: str,
+    status: str,
+    faithfulness: float | None = None,
+    answer_relevancy: float | None = None,
+    context_precision: float | None = None,
+    error_message: str | None = None,
+) -> None:
+    with get_session() as session:
+        stmt = (
+            select(TapeEvaluation)
+            .where(TapeEvaluation.tape_name == tape_name)
+            .order_by(TapeEvaluation.created_at.desc())
+        )
+        ev = session.exec(stmt).first()
+        if ev:
+            ev.status = status
+            ev.faithfulness = faithfulness
+            ev.answer_relevancy = answer_relevancy
+            ev.context_precision = context_precision
+            ev.error_message = error_message
+            session.add(ev)
+            session.commit()
+
+
+def get_latest_evaluation(tape_name: str) -> TapeEvaluation | None:
+    with get_session() as session:
+        stmt = (
+            select(TapeEvaluation)
+            .where(TapeEvaluation.tape_name == tape_name)
+            .order_by(TapeEvaluation.created_at.desc())
         )
         return session.exec(stmt).first()

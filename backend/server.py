@@ -21,6 +21,7 @@ from models import (
     AskRequest,
     AskResponse,
     ApiError,
+    EvaluationResponse,
     IngestionStatusResponse,
     ProviderListResponse,
     ProviderSwitchRequest,
@@ -170,6 +171,51 @@ async def get_tape_status(tape_id: str):
         raise HTTPException(
             status_code=404,
             detail={"code": "TAPE_NOT_FOUND", "message": f"Tape '{tape_id}' not found"},
+        )
+    return result
+
+
+# ── Evaluation ──
+
+
+@app.post(
+    "/api/tapes/{tape_id}/evaluate",
+    response_model=IngestionStatusResponse,
+    status_code=202,
+    responses={404: {"model": ApiError}},
+)
+async def evaluate_tape(tape_id: str):
+    """Trigger RAGAS evaluation for a tape. Non-blocking."""
+    if tape_id not in engine.tape_toggle:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "TAPE_NOT_FOUND", "message": f"Tape '{tape_id}' not found"},
+        )
+
+    engine.start_evaluation(tape_id)
+
+    asyncio.get_event_loop().create_task(
+        asyncio.to_thread(engine.run_evaluation, tape_id)
+    )
+
+    return {
+        "status": "running",
+        "message": f"RAGAS evaluation started for tape '{tape_id}'",
+        "tape_id": tape_id,
+    }
+
+
+@app.get(
+    "/api/tapes/{tape_id}/evaluation",
+    response_model=EvaluationResponse,
+    responses={404: {"model": ApiError}},
+)
+async def get_evaluation(tape_id: str):
+    result = engine.get_evaluation(tape_id)
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "NO_EVALUATION", "message": f"No evaluation found for tape '{tape_id}'"},
         )
     return result
 
