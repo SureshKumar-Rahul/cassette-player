@@ -206,11 +206,23 @@ class CassetteEngine:
 
     # ── Provider management ──
 
+    def _list_ollama_models(self) -> list[str]:
+        """Query Ollama's /v1/models endpoint for installed models."""
+        try:
+            from openai import OpenAI
+            client = OpenAI(base_url=settings.ollama_url, api_key="ollama")
+            return [m.id for m in client.models.list().data]
+        except Exception:
+            return []
+
     def get_providers(self) -> dict:
         providers = []
         for prov, (key_name, _) in PROVIDER_KEY_MAP.items():
-            models = [config.get("models", prov, "")]
-            models = [m for m in models if m]
+            if prov == "ollama":
+                models = self._list_ollama_models()
+            else:
+                default = config.get("models", prov, "")
+                models = [default] if default else []
             providers.append({
                 "name": prov,
                 "models": models,

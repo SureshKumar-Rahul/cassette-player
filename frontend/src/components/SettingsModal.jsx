@@ -10,19 +10,26 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
   const [selectedProvider, setSelectedProvider] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const [saving, setSaving] = useState(false)
+  const [fetchError, setFetchError] = useState(false)
 
   useEffect(() => {
     if (!isOpen) return
+    setFetchError(false)
     fetchProviders()
       .then((data) => {
         setProviders(data)
         setSelectedProvider(data.activeProvider)
         setSelectedModel(data.activeModel)
       })
-      .catch(() => toast.error('Failed to load providers'))
+      .catch(() => {
+        setFetchError(true)
+        toast.error('Failed to load providers')
+      })
   }, [isOpen, toast])
 
   const currentProviderInfo = providers?.providers.find((p) => p.name === selectedProvider)
+  const availableModels = currentProviderInfo?.models || []
+  const hasModels = availableModels.length > 0
 
   const handleProviderChange = useCallback(
     (name) => {
@@ -34,9 +41,13 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
   )
 
   const handleSave = useCallback(async () => {
+    if (!selectedModel) {
+      toast.error('Select a model first')
+      return
+    }
     setSaving(true)
     try {
-      const result = await switchProvider(selectedProvider, selectedModel || undefined)
+      const result = await switchProvider(selectedProvider, selectedModel)
       toast.success(`Switched to ${result.provider} / ${result.model}`)
       onSaved?.()
       onClose()
@@ -58,7 +69,7 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
                   Engine Config
                 </h2>
                 <p className="font-headline text-[10px] text-secondary tracking-tighter opacity-80 uppercase mt-1">
-                  PROVIDER_SELECT_V1
+                  PROVIDER_SELECT_V2
                 </p>
               </div>
               <button
@@ -71,11 +82,23 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
           </div>
 
           <div className="p-6 space-y-5">
-            {!providers ? (
-              <div className="flex items-center justify-center py-8 gap-3">
-                <div className="w-2 h-2 bg-primary rounded-full animate-bounce [animation-delay:-0.3s]" />
-                <div className="w-2 h-2 bg-primary rounded-full animate-bounce [animation-delay:-0.15s]" />
-                <div className="w-2 h-2 bg-primary rounded-full animate-bounce" />
+            {!providers && !fetchError ? (
+              <div className="flex flex-col items-center justify-center py-8 gap-3">
+                <div className="flex gap-1">
+                  <div className="w-2 h-2 bg-primary rounded-full animate-bounce [animation-delay:-0.3s]" />
+                  <div className="w-2 h-2 bg-primary rounded-full animate-bounce [animation-delay:-0.15s]" />
+                  <div className="w-2 h-2 bg-primary rounded-full animate-bounce" />
+                </div>
+                <span className="text-[10px] font-headline text-on-surface-variant/50 uppercase tracking-widest">
+                  Scanning local hardware for models...
+                </span>
+              </div>
+            ) : fetchError ? (
+              <div className="flex flex-col items-center justify-center py-8 gap-2">
+                <span className="material-symbols-outlined text-error text-2xl">error</span>
+                <span className="text-xs font-headline text-error/80 uppercase tracking-wider">
+                  Failed to reach backend
+                </span>
               </div>
             ) : (
               <>
@@ -112,22 +135,37 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
                   </div>
                 </div>
 
-                {/* Model input */}
+                {/* Model dropdown */}
                 <div>
                   <label className="text-[10px] font-headline text-on-surface-variant/60 uppercase tracking-widest mb-2 block">
                     Model
                   </label>
-                  <input
-                    type="text"
-                    value={selectedModel}
-                    onChange={(e) => setSelectedModel(e.target.value)}
-                    placeholder={currentProviderInfo?.models[0] || 'model name'}
-                    className="w-full bg-surface-container-lowest border border-white/5 rounded-xl px-4 py-3 text-sm font-body text-on-surface placeholder-on-surface-variant/30 focus:outline-none focus:border-primary/40 focus:shadow-[0_0_10px_rgba(0,255,255,0.1)] transition-all duration-200"
-                  />
-                  {currentProviderInfo?.models.length > 0 && (
-                    <p className="text-[9px] font-headline text-on-surface-variant/40 mt-1.5 tracking-wider">
-                      DEFAULT: {currentProviderInfo.models[0]}
-                    </p>
+                  {hasModels ? (
+                    <div className="relative">
+                      <select
+                        value={selectedModel}
+                        onChange={(e) => setSelectedModel(e.target.value)}
+                        className="w-full appearance-none bg-surface-container-lowest border border-white/5 rounded-xl px-4 py-3 pr-10 text-sm font-body text-on-surface focus:outline-none focus:border-primary/40 focus:shadow-[0_0_10px_rgba(0,255,255,0.1)] transition-all duration-200 cursor-pointer"
+                      >
+                        {availableModels.map((m) => (
+                          <option key={m} value={m} className="bg-charcoal text-on-surface">
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant/40 pointer-events-none text-lg">
+                        expand_more
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="w-full bg-surface-container-lowest border border-error/20 rounded-xl px-4 py-3 flex items-center gap-2">
+                      <span className="material-symbols-outlined text-error/60 text-sm">warning</span>
+                      <span className="text-xs font-body text-error/70">
+                        {selectedProvider === 'ollama'
+                          ? 'No models found. Ensure Ollama is running.'
+                          : 'No models configured for this provider.'}
+                      </span>
+                    </div>
                   )}
                 </div>
               </>
@@ -143,9 +181,9 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
             </button>
             <button
               onClick={handleSave}
-              disabled={saving || !providers}
+              disabled={saving || !providers || !selectedModel}
               className={`px-6 py-2 rounded-full text-[10px] font-headline font-bold uppercase tracking-widest transition-all duration-300 ${
-                saving || !providers
+                saving || !providers || !selectedModel
                   ? 'bg-surface-container-high text-on-surface-variant/40'
                   : 'bg-gradient-to-r from-primary to-primary-dim text-on-primary shadow-[0_0_20px_rgba(0,255,255,0.3)] hover:scale-105 hover:shadow-[0_0_30px_rgba(0,255,255,0.5)] active:scale-95'
               }`}
