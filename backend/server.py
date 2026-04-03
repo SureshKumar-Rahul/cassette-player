@@ -2,11 +2,15 @@
 
 import asyncio
 import logging
+import multiprocessing
+import os
 import warnings
 from contextlib import asynccontextmanager
 
-# Suppress leaked semaphore warning from ProcessPoolExecutor on shutdown
-warnings.filterwarnings("ignore", message="resource_tracker:.*leaked semaphore")
+# Suppress leaked semaphore warning from ProcessPoolExecutor on shutdown.
+# Must be set via env var so the resource_tracker subprocess inherits it.
+os.environ["PYTHONWARNINGS"] = "ignore::UserWarning:multiprocessing.resource_tracker"
+warnings.filterwarnings("ignore", category=UserWarning, module="multiprocessing.resource_tracker")
 
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
