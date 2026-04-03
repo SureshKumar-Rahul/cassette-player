@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Cassette AI - Dashboard</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&amp;family=Manrope:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "error": "#ffb4ab",
+                        "tertiary-fixed-dim": "#e9c400",
+                        "on-tertiary": "#3a3000",
+                        "on-secondary-fixed": "#380038",
+                        "inverse-surface": "#e5e2e1",
+                        "on-surface": "#e5e2e1",
+                        "on-background": "#e5e2e1",
+                        "surface-container-low": "#1c1b1b",
+                        "tertiary-container": "#ffe16d",
+                        "on-primary-fixed-variant": "#004f4f",
+                        "on-secondary": "#5b005b",
+                        "primary-fixed-dim": "#00dddd",
+                        "on-tertiary-fixed": "#221b00",
+                        "secondary-fixed-dim": "#ffabf3",
+                        "tertiary": "#ffffff",
+                        "surface-tint": "#00dddd",
+                        "surface-dim": "#131313",
+                        "primary-container": "#00fbfb",
+                        "primary": "#ffffff",
+                        "surface-container": "#201f1f",
+                        "background": "#131313",
+                        "surface-container-lowest": "#0e0e0e",
+                        "outline-variant": "#3a4a49",
+                        "error-container": "#93000a",
+                        "on-primary-container": "#007070",
+                        "secondary-container": "#fe00fe",
+                        "surface-bright": "#393939",
+                        "secondary-fixed": "#ffd7f5",
+                        "inverse-on-surface": "#313030",
+                        "surface-container-high": "#2a2a2a",
+                        "on-primary": "#003737",
+                        "on-error-container": "#ffdad6",
+                        "on-tertiary-container": "#776300",
+                        "on-secondary-container": "#500050",
+                        "surface-container-highest": "#353534",
+                        "tertiary-fixed": "#ffe16d",
+                        "surface-variant": "#353534",
+                        "on-error": "#690005",
+                        "surface": "#131313",
+                        "on-primary-fixed": "#002020",
+                        "on-secondary-fixed-variant": "#810081",
+                        "on-surface-variant": "#b9cac9",
+                        "secondary": "#ffabf3",
+                        "inverse-primary": "#006a6a",
+                        "on-tertiary-fixed-variant": "#544600",
+                        "primary-fixed": "#00fbfb",
+                        "outline": "#839493"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.125rem",
+                        "lg": "0.25rem",
+                        "xl": "0.5rem",
+                        "full": "0.75rem"
+                    },
+                    "fontFamily": {
+                        "headline": ["Space Grotesk"],
+                        "body": ["Manrope"],
+                        "label": ["Space Grotesk"]
+                    }
+                },
+            },
+        }
+    </script>
+<style>
+        body {
+            font-family: "Manrope", sans-serif;
+            background-color: #121212;
+            color: #e5e2e1;
+            margin: 0;
+        }
+        .font-headline {
+            font-family: "Space Grotesk", sans-serif
+        }
+        .material-symbols-outlined {
+            font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24
+        }
+        .noise-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            opacity: 0.02;
+            z-index: 9999;
+            background-image: url(https://lh3.googleusercontent.com/aida-public/AB6AXuAEq7KnJo2PfCbyVNLOpRYRHprV31hXP9DUQjDLhSgyihmexCZUmv4NNCJjiE6Sgn02HrdH7J6_fJhuUafrd26ROdCnWH-h-OnHuZN5XjhN2C3qHkgAO43ZkDa7sx0_pSXQGJsW9RUVL55JQ-ZzTLghaNzNstArLIAq1s8rbRpGZUyUOeiPiV2F6v15OoYzw_cC6TtmGF-2zluA21cjHhOQHNnykExOElaBGrtC-JdOEa5gce5CNk-RbOIbo3I7ia99OAjPZimJGnI)
+        }
+        .cassette-reel {
+            background: radial-gradient(circle, #2a2a2a 30%, #121212 70%);
+            border: 1px solid rgba(255, 255, 255, 0.05)
+        }
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.02);
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: rgba(0, 255, 255, 0.1);
+            border-radius: 10px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: rgba(0, 255, 255, 0.3);
+        }
+    </style>
+</head>
+<body class="overflow-hidden">
+<div id="root"></div>
+<script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    const MemoryCard = ({ id, title, subtext, isLoaded, onToggle }) => {
+        return (
+            <div 
+                onClick={() => onToggle(id)}
+                className={`relative group cursor-pointer transition-all duration-300 ease-in-out transform active:scale-[0.98] ${isLoaded ? 'opacity-100' : 'opacity-40 hover:opacity-60'}`}
+            >
+                {isLoaded && <div className="absolute -left-4 top-0 bottom-0 w-1 bg-[#FF00FF] shadow-[0_0_10px_#FF00FF] transition-all duration-300"></div>}
+                <div className={`p-4 rounded-xl transition-all duration-300 ease-in-out flex flex-col gap-3 border ${isLoaded ? 'bg-surface-container-high border-[#00ffff] shadow-[0_0_15px_rgba(0,255,255,0.15)]' : 'bg-surface-container-low border-transparent hover:border-white/40'}`}>
+                    <div className="flex justify-between items-start">
+                        <div className="flex flex-col">
+                            <span className={`font-headline font-bold text-[12px] tracking-wider uppercase transition-colors duration-300 ${isLoaded ? 'text-[#00ffff]' : 'text-on-surface'}`}>
+                                {title}
+                            </span>
+                            <span className={`text-[10px] transition-colors duration-300 ${isLoaded ? 'text-on-surface-variant/60' : 'text-on-surface-variant/40'}`}>
+                                {subtext}
+                            </span>
+                        </div>
+                        <div className={`w-8 h-4 rounded-full flex items-center px-1 transition-colors duration-300 ease-in-out ${isLoaded ? 'bg-[#00ffff]/20' : 'bg-white/5'}`}>
+                            <div className={`w-2.5 h-2.5 rounded-full transition-all duration-300 ease-in-out transform shadow-[0_0_5px_#00ffff] ${isLoaded ? 'translate-x-3.5 bg-[#00ffff]' : 'translate-x-0 bg-white/20'}`}></div>
+                        </div>
+                    </div>
+                    <div className={`flex justify-between px-2 transition-opacity duration-300 ease-in-out ${isLoaded ? 'opacity-100' : 'opacity-20'}`}>
+                        <div className="cassette-reel w-8 h-8 rounded-full flex items-center justify-center transition-all duration-300">
+                            <div className="w-1 h-1 bg-white/10 rounded-full"></div>
+                        </div>
+                        <div className="cassette-reel w-8 h-8 rounded-full flex items-center justify-center transition-all duration-300">
+                            <div className="w-1 h-1 bg-white/10 rounded-full"></div>
+                        </div>
+                    </div>
+                    <div className={`h-1 w-full rounded-full overflow-hidden transition-all duration-300 ease-in-out ${isLoaded ? 'bg-[#ff00ff]' : 'bg-transparent opacity-30'}`}></div>
+                </div>
+            </div>
+        );
+    };
+
+    const ChatMessage = ({ message, type, timestamp }) => {
+        const isAI = type === 'ai';
+        const label = isAI ? 'CASSETTE_OS_v1.0' : 'ADMIN_INPUT';
+        
+        if (type === 'thinking') {
+            return (
+                <div className="flex flex-col items-start max-w-[90%] md:max-w-2xl gap-2 transition-all duration-300 ease-in-out">
+                    <div className="flex items-center gap-2 px-1">
+                        <span className="text-[10px] font-headline text-[#FF00FF] tracking-tighter">CASSETTE_OS_v1.0</span>
+                    </div>
+                    <div className="bg-[#121212] border-l-2 border-[#FF00FF]/30 p-4 md:p-6 rounded-r-xl flex items-center gap-3 shadow-[0_0_10px_rgba(255,0,255,0.05)]">
+                        <div className="flex gap-1">
+                            <div className="w-1.5 h-1.5 bg-[#FF00FF] rounded-full animate-bounce [animation-delay:-0.3s]"></div>
+                            <div className="w-1.5 h-1.5 bg-[#FF00FF] rounded-full animate-bounce [animation-delay:-0.15s]"></div>
+                            <div className="w-1.5 h-1.5 bg-[#FF00FF] rounded-full animate-bounce"></div>
+                        </div>
+                        <span className="text-xs italic text-on-surface-variant/80">typing... {timestamp}</span>
+                    </div>
+                </div>
+            );
+        }
+
+        return (
+            <div className={`flex flex-col gap-2 max-w-[90%] md:max-w-2xl transition-all duration-500 ease-in-out animate-in fade-in slide-in-from-${isAI ? 'left' : 'right'} ${isAI ? 'self-start items-start' : 'self-end items-end'}`}>
+                <div className="flex items-center gap-2 px-1">
+                    <span className={`text-[10px] font-headline tracking-tighter uppercase ${isAI ? 'text-[#ff00ff]' : 'text-on-surface-variant/60'}`}>
+                        {label} <span className="opacity-40 ml-1">{timestamp}</span>
+                    </span>
+                </div>
+                <div className={`p-4 md:p-6 transition-all duration-300 ease-in-out ${isAI ? 'bg-[#121212] border-l-2 border-[#ff00ff] shadow-[inset_0_0_20px_rgba(255,0,255,0.05)] rounded-r-xl' : 'bg-[#1e1e1e] border-r-2 border-white/10 rounded-l-xl text-right'}`}>
+                    <p className="text-sm leading-relaxed text-on-surface/90">{message}</p>
+                </div>
+            </div>
+        );
+    };
+
+    const InputArea = ({ onSend }) => {
+        const [inputValue, setInputValue] = useState('');
+
+        const handleSend = () => {
+            if (inputValue.trim()) {
+                onSend(inputValue);
+                setInputValue('');
+            }
+        };
+
+        return (
+            <div className="absolute bottom-0 left-0 right-0 p-4 md:p-8 bg-gradient-to-t from-[#121212] via-[#121212]/95 to-transparent z-20 transition-all duration-300">
+                <div className="max-w-4xl mx-auto flex items-center gap-2 md:gap-4 bg-surface-container-lowest p-1.5 md:p-2 rounded-full border border-white/5 shadow-[0_-10px_40px_rgba(0,0,0,0.4)] focus-within:shadow-[0_0_20px_rgba(0,255,255,0.3)] focus-within:ring-1 focus-within:ring-[#00FFFF]/50 transition-all duration-300 ease-in-out">
+                    <button className="w-10 h-10 md:w-12 md:h-12 flex items-center justify-center text-on-surface-variant hover:text-[#00FFFF] transition-all duration-300 ease-in-out">
+                        <span className="material-symbols-outlined">attach_file</span>
+                    </button>
+                    <input 
+                        className="flex-1 bg-transparent border-none focus:ring-0 text-sm font-body placeholder-on-surface-variant/40 transition-all duration-300" 
+                        onChange={(e) => setInputValue(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+                        placeholder="Issue a system command..." 
+                        type="text" 
+                        value={inputValue}
+                    />
+                    <button className="px-4 py-2 md:px-6 md:py-2 bg-gradient-to-r from-[#00FFFF] to-[#00dddd] text-[#003737] rounded-full font-headline font-bold text-[10px] md:text-xs uppercase tracking-widest shadow-[0_0_20px_rgba(0,255,255,0.3)] hover:scale-105 hover:shadow-[0_0_30px_rgba(0,255,255,0.5)] active:scale-95 transition-all duration-300 ease-in-out" onClick={handleSend}>
+                        Send
+                    </button>
+                </div>
+                <div className="mt-4 flex justify-center gap-4 md:gap-8 overflow-hidden">
+                    <div className="flex items-center gap-2">
+                        <div className="w-1.5 h-1.5 rounded-full bg-[#00FFFF] shadow-[0_0_5px_#00FFFF] transition-all duration-300"></div>
+                        <span className="text-[9px] font-headline text-on-surface-variant/60 uppercase tracking-widest whitespace-nowrap">Buffer_Clean</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <div className="w-1.5 h-1.5 rounded-full bg-[#FF00FF] shadow-[0_0_5px_#FF00FF] transition-all duration-300"></div>
+                        <span className="text-[9px] font-headline text-on-surface-variant/60 uppercase tracking-widest whitespace-nowrap">Neural_Ready</span>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    const App = () => {
+        const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+        const [memoryModules, setMemoryModules] = useState([
+            { id: 1, title: 'Studio', subtext: 'ACTIVE_REEL_01', isLoaded: true },
+            { id: 2, title: 'Archive', subtext: 'COLLECTION_V2', isLoaded: false },
+            { id: 3, title: 'Sequencer', subtext: 'PATTERN_FLOW', isLoaded: false },
+            { id: 4, title: 'Library', subtext: 'SYSTEM_LOGS', isLoaded: false },
+        ]);
+
+        const [chatHistory, setChatHistory] = useState([
+            { id: 1, type: 'ai', message: "Welcome back to the Studio. All neural buffers have been purged. I'm ready to synthesize new audio modules or process your existing archive. What's the directive for today?", timestamp: '14:20:01' },
+            { id: 2, type: 'user', message: "Generate a synth-wave bassline with low-pass filter modulation at 120BPM. Use the vintage tape saturation profile.", timestamp: '14:21:05' }
+        ]);
+
+        const [isThinking, setIsThinking] = useState(false);
+        const chatEndRef = useRef(null);
+
+        const scrollToBottom = () => {
+            chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+        };
+
+        useEffect(() => {
+            scrollToBottom();
+        }, [chatHistory, isThinking]);
+
+        const toggleModule = (id) => {
+            setMemoryModules(prev => prev.map(m => 
+                m.id === id ? { ...m, isLoaded: !m.isLoaded } : m
+            ));
+        };
+
+        const handleSendMessage = (text) => {
+            const now = new Date();
+            const timestamp = `${now.getHours()}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
+            
+            const newUserMsg = {
+                id: Date.now(),
+                type: 'user',
+                message: text,
+                timestamp
+            };
+
+            setChatHistory(prev => [...prev, newUserMsg]);
+            setIsThinking(true);
+
+            setTimeout(() => {
+                const aiResponse = {
+                    id: Date.now() + 1,
+                    type: 'ai',
+                    message: `Directive received. Synthesizing ${text.split(' ').slice(0, 3).join(' ')} module. Applying tape saturation algorithm. Signal path initialized at 120BPM.`,
+                    timestamp: `${now.getHours()}:${now.getMinutes().toString().padStart(2, '0')}:${(now.getSeconds() + 2).toString().padStart(2, '0')}`
+                };
+                setIsThinking(false);
+                setChatHistory(prev => [...prev, aiResponse]);
+            }, 1500);
+        };
+
+        return (
+            <div className="flex h-screen w-full relative overflow-hidden">
+                <div className="noise-overlay"></div>
+                
+                {/* Overlay for mobile sidebar */}
+                {isSidebarOpen && (
+                    <div 
+                        className="fixed inset-0 bg-black/60 z-30 lg:hidden backdrop-blur-sm"
+                        onClick={() => setIsSidebarOpen(false)}
+                    ></div>
+                )}
+
+                {/* Sidebar */}
+                <aside className={`fixed lg:static inset-y-0 left-0 h-full w-[280px] bg-[#1E1E1E] flex flex-col shadow-[4px_0_15px_rgba(0,0,0,0.5)] z-40 transition-transform duration-300 ease-in-out ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
+                    <div className="px-6 py-8 flex flex-col gap-1">
+                        <div className="flex justify-between items-center">
+                            <h2 className="font-headline font-bold text-lg tracking-widest text-on-surface">Memory Modules</h2>
+                            <button onClick={() => setIsSidebarOpen(false)} className="lg:hidden text-on-surface-variant hover:text-white transition-colors">
+                                <span className="material-symbols-outlined">close</span>
+                            </button>
+                        </div>
+                        <p className="font-headline text-[10px] text-[#FF00FF] tracking-tighter opacity-80 uppercase">VINTAGE_HARDWARE_V1</p>
+                    </div>
+                    <nav className="flex-1 px-4 overflow-y-auto flex flex-col gap-4 py-2 custom-scrollbar">
+                        {memoryModules.map(module => (
+                            <MemoryCard key={module.id} onToggle={toggleModule} {...module}></MemoryCard>
+                        ))}
+                    </nav>
+                    <div className="p-6 mt-auto">
+                        <div className="flex items-center gap-3 p-3 bg-surface-container rounded-xl transition-all duration-300 ease-in-out hover:bg-surface-container-high cursor-pointer">
+                            <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-[#00FFFF] to-[#FF00FF] p-[1px]">
+                                <div className="w-full h-full bg-[#1E1E1E] rounded-[7px] flex items-center justify-center">
+                                    <span className="material-symbols-outlined text-[18px] text-on-surface">person</span>
+                                </div>
+                            </div>
+                            <div className="flex flex-col overflow-hidden">
+                                <span className="text-xs font-bold truncate">SYS_ADMIN_01</span>
+                                <span className="text-[9px] text-[#00FFFF] animate-pulse">UPTIME: 99.9%</span>
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+
+                {/* Main Content */}
+                <main className="flex-1 h-screen flex flex-col relative bg-[#121212] overflow-hidden">
+                    <header className="flex justify-between items-center w-full px-4 md:px-8 py-4 bg-[#121212] z-10 transition-all duration-300 ease-in-out border-b border-white/5">
+                        <div className="flex items-center gap-3 md:gap-4">
+                            <button onClick={() => setIsSidebarOpen(true)} className="lg:hidden w-10 h-10 flex items-center justify-center rounded-lg hover:bg-white/5 transition-colors">
+                                <span className="material-symbols-outlined">menu</span>
+                            </button>
+                            <h1 className="text-lg md:text-xl font-headline font-bold tracking-tighter text-[#00FFFF] uppercase">Cassette AI</h1>
+                            <div className="hidden md:block h-4 w-[1px] bg-white/10"></div>
+                            <div className="hidden sm:flex items-center gap-2">
+                                <span className="text-[10px] md:text-[11px] font-headline tracking-widest text-on-surface-variant/80 uppercase">Model: Active</span>
+                                <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse shadow-[0_0_5px_#22c55e]"></div>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-4 md:gap-6">
+                            <button className="hover:text-[#00FFFF] transition-all duration-300 ease-in-out transform hover:scale-110"><span className="material-symbols-outlined text-[20px]">help</span></button>
+                            <button className="hover:text-[#00FFFF] transition-all duration-300 ease-in-out transform hover:scale-110"><span className="material-symbols-outlined text-[20px]">settings</span></button>
+                        </div>
+                    </header>
+
+                    {/* Canvas */}
+                    <div className="flex-1 overflow-y-auto px-4 md:px-8 py-6 flex flex-col gap-6 md:gap-8 pb-48 custom-scrollbar">
+                        {chatHistory.map(msg => (
+                            <ChatMessage key={msg.id} {...msg}></ChatMessage>
+                        ))}
+                        {isThinking && <ChatMessage timestamp="PROCESS_ACTIVE" type="thinking"></ChatMessage>}
+                        
+                        <div className="grid grid-cols-2 md:grid-cols-4 grid-rows-auto md:grid-rows-2 gap-3 md:gap-4 mt-4 min-h-[400px] md:h-[300px] shrink-0">
+                            <div className="col-span-2 row-span-2 bg-[#1E1E1E]/40 rounded-xl overflow-hidden relative group border border-white/5 transition-all duration-300 ease-in-out hover:border-[#00FFFF]/30">
+                                <img className="w-full h-full object-cover opacity-50 group-hover:scale-105 group-hover:opacity-60 transition-all duration-700" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAspPkYcUCfFmWRgx0aLWeXy18Z4M23SWdU71ntFxH8IOt943G8R2S6ws8h1yPKj7322AyAJn7tAVxVYLWQlvk2LXxZ5mpoVX_863-qa7nN5FYircw480oSqPzjGltVah2WCZ-BgvYcf-SiCaaRsDwRq9TBkGrLNRqxKHJi2eRsIvakcyjnIwy8yshgLfrpXUWdWD2OwTxoE_x5LVUhSKZKYJ-9xU136L06m-npiP3U69C4wIi-bhWakQCaE5bExVpQe_YLyGQ2FIk"/>
+                                <div className="absolute inset-0 bg-gradient-to-t from-[#121212] to-transparent transition-opacity duration-300 group-hover:opacity-80"></div>
+                                <div className="absolute bottom-4 left-4 transition-transform duration-300 group-hover:translate-x-1">
+                                    <span className="font-headline text-[10px] text-[#00FFFF] block">SIGNAL_PREVIEW</span>
+                                    <span className="text-sm font-bold">Spectral Waveform v.09</span>
+                                </div>
+                            </div>
+                            <div className="col-span-2 bg-surface-container-high rounded-xl p-4 flex flex-col justify-between border border-white/5 transition-all duration-300 ease-in-out hover:border-white/20">
+                                <span className="material-symbols-outlined text-[#FF00FF] transition-transform duration-300 hover:scale-110">equalizer</span>
+                                <div className="h-12 w-full flex items-end gap-1 px-1">
+                                    <div className="flex-1 bg-[#00FFFF] opacity-20 h-[20%] transition-all duration-300"></div>
+                                    <div className="flex-1 bg-[#00FFFF] opacity-40 h-[60%] transition-all duration-300"></div>
+                                    <div className="flex-1 bg-[#00FFFF] opacity-60 h-[90%] transition-all duration-300"></div>
+                                    <div className="flex-1 bg-[#00FFFF] opacity-80 h-[40%] transition-all duration-300"></div>
+                                    <div className="flex-1 bg-[#00FFFF] h-[75%] transition-all duration-300"></div>
+                                </div>
+                                <span className="text-[10px] text-on-surface-variant uppercase tracking-wider">BPM_STABILITY_LOCKED</span>
+                            </div>
+                            <div className="col-span-1 bg-surface-container-high rounded-xl p-4 flex flex-col items-center justify-center gap-2 border border-white/5 transition-all duration-300 ease-in-out hover:border-[#00FFFF]/30 hover:shadow-[0_0_15px_rgba(0,255,255,0.05)]">
+                                <span className="text-xl font-headline font-bold text-[#00FFFF]">120</span>
+                                <span className="text-[10px] text-on-surface-variant uppercase tracking-widest">Tempo</span>
+                            </div>
+                            <div className="col-span-1 bg-[#FF00FF]/5 rounded-xl p-4 flex flex-col items-center justify-center gap-2 border border-[#FF00FF]/10 transition-all duration-300 ease-in-out hover:bg-[#FF00FF]/10 hover:border-[#FF00FF]/30">
+                                <span className="material-symbols-outlined text-[#FF00FF] transition-transform duration-300 hover:scale-110">record_voice_over</span>
+                                <span className="text-[10px] text-on-surface-variant uppercase tracking-widest">Vocoder</span>
+                            </div>
+                        </div>
+                        <div ref={chatEndRef}></div>
+                    </div>
+                    <InputArea onSend={handleSendMessage}></InputArea>
+                </main>
+            </div>
+        );
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+</script>
+</body></html>
