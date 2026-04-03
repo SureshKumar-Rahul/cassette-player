@@ -1,0 +1,74 @@
+"""SQLModel database layer for persistent ingestion task tracking."""
+
+import uuid
+from datetime import datetime, timezone
+
+from sqlmodel import Field, Session, SQLModel, create_engine, select
+
+from settings import settings
+
+# ─── Table ───
+
+
+class TapeIngestionTask(SQLModel, table=True):
+    __tablename__ = "tape_ingestion_tasks"
+
+    task_id: str = Field(default_factory=lambda: str(uuid.uuid4()), primary_key=True)
+    tape_name: str = Field(index=True)
+    status: str = Field(default="pending")  # pending | ingesting | ready | failed
+    error_message: str | None = Field(default=None)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+# ─── Engine ───
+
+engine = create_engine(
+    settings.database_url,
+    connect_args={"check_same_thread": False},  # SQLite needs this for multi-thread access
+)
+
+
+def init_db() -> None:
+    """Create tables if they don't exist."""
+    SQLModel.metadata.create_all(engine)
+
+
+def get_session() -> Session:
+    return Session(engine)
+
+
+# ─── Helpers ───
+
+
+def create_task(tape_name: str, status: str = "pending") -> TapeIngestionTask:
+    with get_session() as session:
+        task = TapeIngestionTask(tape_name=tape_name, status=status)
+        session.add(task)
+        session.commit()
+        session.refresh(task)
+        return task
+
+
+def update_task_status(tape_name: str, status: str, error_message: str | None = None) -> None:
+    with get_session() as session:
+        stmt = (
+            select(TapeIngestionTask)
+            .where(TapeIngestionTask.tape_name == tape_name)
+            .order_by(TapeIngestionTask.created_at.desc())
+        )
+        task = session.exec(stmt).first()
+        if task:
+            task.status = status
+            task.error_message = error_message
+            session.add(task)
+            session.commit()
+
+
+def get_latest_task(tape_name: str) -> TapeIngestionTask | None:
+    with get_session() as session:
+        stmt = (
+            select(TapeIngestionTask)
+            .where(TapeIngestionTask.tape_name == tape_name)
+            .order_by(TapeIngestionTask.created_at.desc())
+        )
+        return session.exec(stmt).first()

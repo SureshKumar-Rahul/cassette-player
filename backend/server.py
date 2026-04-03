@@ -2,14 +2,13 @@
 
 import asyncio
 import logging
-import shutil
-import tempfile
-from pathlib import Path
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from cassette_core import CassetteEngine
+from database import init_db
 from models import (
     AskRequest,
     AskResponse,
@@ -24,10 +23,20 @@ from models import (
     TapeStatusResponse,
     TapeToggleResponse,
 )
+from storage_provider import LocalStorageProvider
 
 logger = logging.getLogger("CassetteAI")
 
-app = FastAPI(title="Cassette AI", version="0.2.0")
+storage = LocalStorageProvider()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="Cassette AI", version="0.3.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -84,6 +93,8 @@ async def create_tape(request: TapeCreateRequest):
     if not tape_name:
         raise HTTPException(status_code=400, detail={"code": "INVALID_NAME", "message": "Tape name cannot be empty"})
 
+    from pathlib import Path
+
     data_path = Path(request.data_dir)
     if not data_path.exists():
         raise HTTPException(
@@ -91,12 +102,8 @@ async def create_tape(request: TapeCreateRequest):
             detail={"code": "DIR_NOT_FOUND", "message": f"Directory '{request.data_dir}' not found on server"},
         )
 
-    # Mark as pending before dispatching the background task
-    engine.ingestion_tasks[tape_name] = {"status": "pending", "error": None}
+    engine.create_ingestion_task(tape_name)
 
-    # Run blocking ingestion in a separate thread to avoid event loop starvation.
-    # CassetteRecorder uses ProcessPoolExecutor internally, which is safe to call
-    # from a thread — the child processes don't share the asyncio event loop.
     asyncio.get_event_loop().create_task(
         asyncio.to_thread(engine.ingest_directory, tape_name, request.data_dir)
     )
@@ -118,21 +125,19 @@ async def upload_to_tape(tape_id: str, files: list[UploadFile]):
     if not files:
         raise HTTPException(status_code=400, detail={"code": "NO_FILES", "message": "No files provided"})
 
-    # Mark as pending before dispatching the background task
-    engine.ingestion_tasks[tape_id] = {"status": "pending", "error": None}
+    engine.create_ingestion_task(tape_id)
 
-    # Write uploaded files to a secure temp directory
-    tmp_dir = tempfile.mkdtemp(prefix=f"cassette_{tape_id}_")
     for upload in files:
-        dest = Path(tmp_dir) / upload.filename
-        with open(dest, "wb") as f:
-            shutil.copyfileobj(upload.file, f)
+        content = await upload.read()
+        storage.save_upload(tape_id, upload.filename, content)
+
+    upload_dir = str(storage.get_tape_dir(tape_id))
 
     async def _ingest_and_cleanup():
         try:
-            await asyncio.to_thread(engine.ingest_files, tape_id, tmp_dir)
+            await asyncio.to_thread(engine.ingest_files, tape_id, upload_dir)
         finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+            storage.cleanup(tape_id)
 
     asyncio.get_event_loop().create_task(_ingest_and_cleanup())
 
@@ -180,8 +185,6 @@ async def switch_provider(request: ProviderSwitchRequest):
 
 @app.post("/api/ask", response_model=AskResponse)
 async def ask(request: AskRequest):
-    # Run synchronously but in a thread so the blocking LLM call
-    # doesn't freeze the event loop for other concurrent requests.
     history = None
     if request.chat_history:
         history = [{"role": e.role, "content": e.content} for e in request.chat_history]

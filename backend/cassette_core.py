@@ -11,10 +11,12 @@ from pathlib import Path
 
 import chromadb
 
+from database import create_task, get_latest_task, update_task_status
 from engine.config import config
 from engine.player import CassettePlayer
 from engine.recoder import CassetteRecorder
 from engine.synthesizer import CassetteSynthesizer
+from settings import settings
 
 logger = logging.getLogger("CassetteAI")
 
@@ -81,9 +83,6 @@ class CassetteEngine:
 
         # Tape toggle state: tape_id -> bool (True = loaded for retrieval)
         self.tape_toggle: dict[str, bool] = {}
-
-        # Ingestion state tracking: tape_id -> {"status": str, "error": str|None}
-        self.ingestion_tasks: dict[str, dict] = {}
 
         # Discover existing tapes from ChromaDB
         self._discover_tapes()
@@ -157,7 +156,7 @@ class CassetteEngine:
     @staticmethod
     def _resolve_api_base(provider: str) -> str:
         if provider == "ollama":
-            return "http://localhost:11434/v1"
+            return settings.ollama_url
         _, default_base = PROVIDER_KEY_MAP.get(provider, ("", None))
         return default_base or ""
 
@@ -231,14 +230,18 @@ class CassetteEngine:
 
     # ── Ingestion (called from background thread) ──
 
+    def create_ingestion_task(self, tape_name: str) -> None:
+        """Create a pending ingestion task in the database."""
+        create_task(tape_name, status="pending")
+
     def ingest_directory(self, tape_name: str, data_dir: str) -> None:
         """Blocking ingestion — meant to be called via asyncio.to_thread."""
         data_path = Path(data_dir)
         if not data_path.exists():
-            self.ingestion_tasks[tape_name] = {"status": "failed", "error": f"Directory not found: {data_dir}"}
+            update_task_status(tape_name, "failed", f"Directory not found: {data_dir}")
             raise FileNotFoundError(f"Data directory not found: {data_dir}")
 
-        self.ingestion_tasks[tape_name] = {"status": "ingesting", "error": None}
+        update_task_status(tape_name, "ingesting")
         try:
             self.recorder.record_directory(
                 tape_name=tape_name,
@@ -246,21 +249,19 @@ class CassetteEngine:
                 storage_dir=self.cassette_dir,
                 synthesizer=self.synthesizer,
             )
-            # Register the new tape as loaded
             self.tape_toggle[tape_name] = True
-            # Reconnect player so it sees the new data
             self._init_player()
-            self.ingestion_tasks[tape_name] = {"status": "ready", "error": None}
+            update_task_status(tape_name, "ready")
         except Exception as e:
             logger.error(f"Ingestion failed for tape '{tape_name}': {e}")
-            self.ingestion_tasks[tape_name] = {"status": "failed", "error": str(e)}
+            update_task_status(tape_name, "failed", str(e))
             raise
 
     def get_tape_status(self, tape_name: str) -> dict | None:
         """Return ingestion status for a tape. None if tape is unknown."""
-        if tape_name in self.ingestion_tasks:
-            return self.ingestion_tasks[tape_name]
-        # Tape exists in ChromaDB but wasn't ingested this session
+        task = get_latest_task(tape_name)
+        if task:
+            return {"status": task.status, "error": task.error_message}
         if tape_name in self.tape_toggle:
             return {"status": "ready", "error": None}
         return None

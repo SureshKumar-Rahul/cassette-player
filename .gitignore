@@ -12,12 +12,18 @@ wheels/
 # Cassette AI Data Directories
 cassettes/
 raw_data/
+data/uploads/
+*.db
 
 # Secrets and Environment Variables
 .env
 .env.*
 
+# Frontend
+frontend/node_modules/
+frontend/dist/
 
+# Misc
 cassette_ai_session.md
 ARCHITECTURE_JOURNEY.md
 GEMINI.md
