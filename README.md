@@ -2,7 +2,7 @@
 
 **Cassette AI** is a fast, modular, and local Retrieval-Augmented Generation (RAG) system. It follows a "hot-swappable" memory metaphor, allowing you to create, update, and chat with different "tapes" of knowledge.
 
-Powered by **ChromaDB** for local vector storage and a **Universal API Router** for synthesis, Cassette AI provides a production-grade CLI experience for chatting with your documents.
+Powered by **ChromaDB** for local vector storage and a **Universal API Router** for synthesis, Cassette AI provides both a production-grade **CLI** and a **Web UI** (React + FastAPI) for chatting with your documents.
 
 ## 🎯 Aim
 
@@ -32,7 +32,14 @@ The system is split into three primary engines:
     - Synthesizes natural language answers with explicit citations.
     - Uses **Conversational Query Rewriting** to intelligently answer follow-up questions.
 
-4.  **`CassetteEvaluator` (Scientific Testing):**
+4.  **`CassetteEngine` (Web API Orchestrator):**
+    - Thin FastAPI-powered orchestrator that bridges the React frontend to the three engines above.
+    - Dynamically discovers tapes from ChromaDB at startup (no hardcoded state).
+    - Supports runtime provider/model switching via REST API.
+    - Background ingestion via `asyncio.to_thread` — file uploads and directory ingestion don't block the server.
+    - Full RAG pipeline: query rewriting → intent classification → retrieval → generation.
+
+5.  **`CassetteEvaluator` (Scientific Testing):**
     - Integrates with the **RAGAS** framework.
     - Uses an "LLM-as-a-Judge" to mathematically score the pipeline on Context Precision, Context Recall, Faithfulness, and Answer Relevancy.
 
@@ -40,18 +47,20 @@ The system is split into three primary engines:
 
 ### 1. Installation
 
-Ensure you have Python 3.11+ and the [uv](https://github.com/astral-sh/uv) package manager installed.
+Ensure you have Python 3.11+ and the [uv](https://github.com/astral-sh/uv) package manager installed. For the Web UI, you also need Node.js 18+.
 
 ```bash
 # Clone the repository (pulling the latest V3 architecture branch)
 git clone -b v2-chroma https://github.com/SureshKumar-Rahul/cassette-player.git
 cd cassette-player
 
-# Install globally as a lightweight CLI tool
-uv tool install .
+# ── Backend (CLI + API Server) ──
+cd backend
+uv sync
 
-# Optional: If you want to use the scientific --evaluate command, install with the [eval] flag:
-# uv tool install '.[eval]'
+# ── Frontend (Web UI) ──
+cd ../frontend
+npm install
 ```
 
 #### 🐳 Docker Installation (Alternative)
@@ -77,10 +86,53 @@ echo "Cassette AI uses hot-swappable memory components." > raw_data/sample.txt
 
 ### 3. Usage
 
-You can run the full interactive RAG pipeline in default auto-mode:
+#### Web UI (Recommended)
 
 ```bash
-cassette
+# Terminal 1: Start the FastAPI backend
+cd backend && uv run uvicorn server:app --reload
+
+# Terminal 2: Start the React frontend
+cd frontend && npm run dev
+```
+
+Open **http://localhost:5173** in your browser. The Vite dev server proxies `/api/*` requests to the backend on port 8000.
+
+**First-time setup:**
+1. Switch to a working LLM provider (default is Ollama with `llama3`):
+   ```bash
+   # Use a local Ollama model
+   curl -X POST http://localhost:8000/api/providers \
+     -H "Content-Type: application/json" \
+     -d '{"provider": "ollama", "model": "gemma3:4b"}'
+
+   # Or use a cloud provider (requires API key in env/.env/~/.config/cassette-ai/config)
+   curl -X POST http://localhost:8000/api/providers \
+     -H "Content-Type: application/json" \
+     -d '{"provider": "gemini"}'
+   ```
+2. Ingest documents into a tape:
+   ```bash
+   curl -X POST http://localhost:8000/api/tapes \
+     -H "Content-Type: application/json" \
+     -d '{"name": "my-docs", "dataDir": "/absolute/path/to/your/documents"}'
+   ```
+3. Or upload files directly:
+   ```bash
+   curl -X POST http://localhost:8000/api/tapes/my-docs/upload \
+     -F "files=@document.pdf" -F "files=@notes.md"
+   ```
+
+Tapes appear in the sidebar once ingestion completes. Toggle them on/off to control which knowledge is used for retrieval.
+
+The interactive API docs are also available at **http://localhost:8000/docs** (Swagger UI).
+
+#### CLI
+
+You can also run the full interactive RAG pipeline via the CLI in default auto-mode:
+
+```bash
+cd backend && uv run cassette
 ```
 
 **First Run Experience & API Keys:**
@@ -128,6 +180,19 @@ cassette --provider anthropic --model claude-3-opus-20240229 # Use Anthropic
 cassette --provider gemini --model gemini-1.5-pro  # Use Google Gemini
 cassette --provider openai --api-base http://localhost:1234/v1 # Connect to a custom local server like LM Studio
 ```
+
+## 🌐 API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/status` | System status and hardware info |
+| `GET` | `/api/tapes` | List all tapes with chunk counts and toggle state |
+| `POST` | `/api/tapes/{id}/toggle` | Toggle a tape on/off for retrieval |
+| `POST` | `/api/tapes` | Create a tape from a server-side directory (202, background) |
+| `POST` | `/api/tapes/{id}/upload` | Upload files to a tape (202, background) |
+| `GET` | `/api/providers` | List available LLM providers and their key status |
+| `POST` | `/api/providers` | Switch the active provider and model |
+| `POST` | `/api/ask` | Send a query through the full RAG pipeline |
 
 ## 🔐 Security & Privacy
 
