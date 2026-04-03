@@ -49,12 +49,12 @@ export function CassetteEngineProvider({ children }) {
   const [tapes, setTapes] = useState([])
   const [togglingIds, setTogglingIds] = useState(new Set())
 
-  const refreshTapes = useCallback(async () => {
+  const refreshTapes = useCallback(async (silent = false) => {
     try {
       const data = await fetchTapes()
       setTapes(data)
     } catch {
-      if (bootedRef.current) toast.error('Failed to load memory modules')
+      if (!silent && bootedRef.current) toast.error('Failed to load memory modules')
     }
   }, [toast])
 
@@ -103,7 +103,7 @@ export function CassetteEngineProvider({ children }) {
           if (result.status === 'ready') {
             setIngestingTapes((prev) => prev.filter((t) => t !== tapeName))
             toast.success(`Tape "${tapeName}" is ready`)
-            refreshTapes()
+            refreshTapes(true)
           } else if (result.status === 'failed') {
             setIngestingTapes((prev) => prev.filter((t) => t !== tapeName))
             toast.error(`Tape "${tapeName}" failed: ${result.error || 'Unknown error'}`)
@@ -194,11 +194,15 @@ export function CassetteEngineProvider({ children }) {
     [chat, tapes, isInferring, toast],
   )
 
-  // ── Boot sequence — fetch status + tapes on mount (suppress toasts) ──
+  // ── Boot sequence — fetch status + tapes silently on mount ──
   useEffect(() => {
-    Promise.allSettled([refreshStatus(), refreshTapes()]).then(() => {
-      bootedRef.current = true
-    })
+    async function boot() {
+      await refreshStatus()
+      await refreshTapes(true)
+      // Delay marking as booted so onboarding modal has time to render
+      setTimeout(() => { bootedRef.current = true }, 2000)
+    }
+    boot()
   }, [refreshStatus, refreshTapes])
 
   // ── Context value ──
