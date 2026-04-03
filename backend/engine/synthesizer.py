@@ -259,6 +259,8 @@ If unsure, default to SPECIFIC."""
 ==== RETRIEVED CONTEXT END ====
 
 Question: {query}
+
+Remember: cite each claim using [Source: filename | Page: number] from the context above.
 """
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10), retry=retry_if_exception_type((APIConnectionError, RateLimitError, AnthropicAPIConnectionError, AnthropicRateLimitError)))
