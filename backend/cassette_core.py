@@ -1,0 +1,312 @@
+"""Orchestrator bridging the FastAPI layer to the real RAG engine classes."""
+
+import logging
+import os
+import subprocess
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+import chromadb
+
+from engine.config import config
+from engine.player import CassettePlayer
+from engine.recoder import CassetteRecorder
+from engine.synthesizer import CassetteSynthesizer
+
+logger = logging.getLogger("CassetteAI")
+
+# Provider → (env var for API key, default API base URL or None)
+PROVIDER_KEY_MAP: dict[str, tuple[str, str | None]] = {
+    "ollama": ("", None),
+    "openai": ("OPENAI_API_KEY", None),
+    "anthropic": ("ANTHROPIC_API_KEY", None),
+    "groq": ("GROQ_API_KEY", "https://api.groq.com/openai/v1"),
+    "gemini": ("GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/"),
+}
+
+
+def _detect_hardware() -> str:
+    """Return GPU name via nvidia-smi, or a CPU fallback string."""
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            text=True,
+            timeout=5,
+        ).strip()
+        if out:
+            return out.splitlines()[0]
+    except Exception:
+        pass
+    return "CPU"
+
+
+def _has_api_key(provider: str) -> bool:
+    """Check whether the API key for a provider is reachable (env, .env, or global config)."""
+    if provider == "ollama":
+        return True
+    key_name = PROVIDER_KEY_MAP.get(provider, (None, None))[0]
+    if not key_name:
+        return False
+    if os.getenv(key_name):
+        return True
+    # Check .env
+    from dotenv import dotenv_values
+    local_vals = dotenv_values(".env")
+    if local_vals.get(key_name):
+        return True
+    global_cfg = Path.home() / ".config" / "cassette-ai" / "config"
+    if global_cfg.exists():
+        global_vals = dotenv_values(str(global_cfg))
+        if global_vals.get(key_name):
+            return True
+    return False
+
+
+class CassetteEngine:
+    def __init__(self) -> None:
+        self.hardware = _detect_hardware()
+
+        # Cassette storage directory (from config, resolved relative to cwd)
+        config_dir = config.get("storage", "cassette_dir", "cassettes")
+        if Path(config_dir).is_absolute():
+            self.cassette_dir = Path(config_dir)
+        else:
+            self.cassette_dir = Path.cwd() / config_dir
+        self.cassette_dir.mkdir(parents=True, exist_ok=True)
+
+        self.collection_name = config.get("storage", "collection_name", "cassette_master")
+
+        # Tape toggle state: tape_id -> bool (True = loaded for retrieval)
+        self.tape_toggle: dict[str, bool] = {}
+
+        # Discover existing tapes from ChromaDB
+        self._discover_tapes()
+
+        # Active provider/model
+        self.provider: str = config.get("synthesis", "provider", "ollama")
+        self.model: str = config.get("models", self.provider, "llama3")
+
+        # Engine sub-components (lazy-ish: synthesizer needs provider)
+        self.recorder = CassetteRecorder()
+        self.player: CassettePlayer | None = None
+        self.synthesizer: CassetteSynthesizer | None = None
+
+        self._init_synthesizer()
+        self._init_player()
+
+    # ── Initialisation helpers ──
+
+    def _discover_tapes(self) -> None:
+        """Scan ChromaDB for all tape names that have indexed content."""
+        try:
+            client = chromadb.PersistentClient(path=str(self.cassette_dir))
+            collection = client.get_collection(name=self.collection_name)
+            data = collection.get(include=["metadatas"])
+            tape_names: set[str] = set()
+            if data and data.get("metadatas"):
+                for meta in data["metadatas"]:
+                    if meta and "tape" in meta:
+                        tape_names.add(meta["tape"])
+            for name in tape_names:
+                if name not in self.tape_toggle:
+                    self.tape_toggle[name] = True  # newly discovered → loaded by default
+        except Exception:
+            logger.info("No existing ChromaDB collection found — starting fresh.")
+
+    def _init_player(self) -> None:
+        """Initialise the CassettePlayer and connect it to the cassette storage."""
+        try:
+            self.player = CassettePlayer(use_reranker=True)
+            # insert_cassette needs a tape name; we use a sentinel and query via omni mode
+            # We just need the collection connection, so pick any tape or a dummy name
+            first_tape = next(iter(self.tape_toggle), "default")
+            self.player.insert_cassette(first_tape, self.cassette_dir)
+        except Exception as e:
+            logger.warning(f"Player init deferred (no tapes yet): {e}")
+            self.player = None
+
+    def _init_synthesizer(self) -> None:
+        """Create a CassetteSynthesizer for the active provider/model."""
+        api_base = self._resolve_api_base(self.provider)
+        try:
+            self.synthesizer = CassetteSynthesizer(
+                provider=self.provider,
+                model_name=self.model,
+                api_base=api_base,
+            )
+            if self.synthesizer.client is None:
+                logger.warning(f"Synthesizer client is None for {self.provider}. LLM calls will fail.")
+        except Exception as e:
+            logger.error(f"Failed to init synthesizer: {e}")
+            self.synthesizer = None
+
+    @staticmethod
+    def _resolve_api_base(provider: str) -> str:
+        if provider == "ollama":
+            return "http://localhost:11434/v1"
+        _, default_base = PROVIDER_KEY_MAP.get(provider, ("", None))
+        return default_base or ""
+
+    # ── Public API ──
+
+    def get_status(self) -> dict:
+        synthesizer_ok = self.synthesizer is not None and self.synthesizer.client is not None
+        return {
+            "status": "Active" if synthesizer_ok else "Offline",
+            "hardware": self.hardware,
+        }
+
+    def get_tapes(self) -> list[dict]:
+        """Return tape metadata by scanning ChromaDB for chunk counts."""
+        tapes: list[dict] = []
+        try:
+            client = chromadb.PersistentClient(path=str(self.cassette_dir))
+            collection = client.get_collection(name=self.collection_name)
+            data = collection.get(include=["metadatas"])
+            tape_counts: Counter[str] = Counter()
+            if data and data.get("metadatas"):
+                for meta in data["metadatas"]:
+                    if meta and "tape" in meta and meta.get("type") == "content":
+                        tape_counts[meta["tape"]] += 1
+        except Exception:
+            tape_counts = Counter()
+
+        for tape_id, count in sorted(tape_counts.items()):
+            if tape_id not in self.tape_toggle:
+                self.tape_toggle[tape_id] = True
+            tapes.append({
+                "id": tape_id,
+                "name": tape_id.replace("_", " ").replace("-", " ").title(),
+                "description": f"{count} chunks indexed",
+                "is_loaded": self.tape_toggle.get(tape_id, False),
+            })
+        return tapes
+
+    def toggle_tape(self, tape_id: str) -> dict | None:
+        if tape_id not in self.tape_toggle:
+            return None
+        self.tape_toggle[tape_id] = not self.tape_toggle[tape_id]
+        return {"id": tape_id, "is_loaded": self.tape_toggle[tape_id]}
+
+    def get_loaded_tape_ids(self) -> list[str]:
+        return [tid for tid, loaded in self.tape_toggle.items() if loaded]
+
+    # ── Provider management ──
+
+    def get_providers(self) -> dict:
+        providers = []
+        for prov, (key_name, _) in PROVIDER_KEY_MAP.items():
+            models = [config.get("models", prov, "")]
+            models = [m for m in models if m]
+            providers.append({
+                "name": prov,
+                "models": models,
+                "has_key": _has_api_key(prov),
+            })
+        return {
+            "active_provider": self.provider,
+            "active_model": self.model,
+            "providers": providers,
+        }
+
+    def switch_provider(self, provider: str, model: str | None = None) -> dict:
+        self.provider = provider.lower()
+        self.model = model or config.get("models", self.provider, "llama3")
+        self._init_synthesizer()
+        return {"provider": self.provider, "model": self.model}
+
+    # ── Ingestion (called from background thread) ──
+
+    def ingest_directory(self, tape_name: str, data_dir: str) -> None:
+        """Blocking ingestion — meant to be called via asyncio.to_thread."""
+        data_path = Path(data_dir)
+        if not data_path.exists():
+            raise FileNotFoundError(f"Data directory not found: {data_dir}")
+
+        self.recorder.record_directory(
+            tape_name=tape_name,
+            data_path=data_path,
+            storage_dir=self.cassette_dir,
+            synthesizer=self.synthesizer,
+        )
+        # Register the new tape as loaded
+        self.tape_toggle[tape_name] = True
+        # Reconnect player so it sees the new data
+        self._init_player()
+
+    def ingest_files(self, tape_name: str, file_dir: str) -> None:
+        """Blocking ingestion from an upload temp dir — meant to be called via asyncio.to_thread."""
+        self.ingest_directory(tape_name, file_dir)
+
+    # ── RAG pipeline (synchronous for now) ──
+
+    def generate_response(
+        self,
+        query: str,
+        tape_ids: list[str] | None = None,
+        chat_history: list[dict] | None = None,
+    ) -> dict:
+        """Full RAG: rewrite → classify → retrieve → generate."""
+        if self.synthesizer is None or self.synthesizer.client is None:
+            return {
+                "answer": "[!] No LLM provider configured. Go to settings to select a provider.",
+                "source_tapes": [],
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
+        if self.player is None:
+            return {
+                "answer": "[!] No tapes loaded. Ingest documents first.",
+                "source_tapes": [],
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
+        # Determine which tapes to search
+        loaded = self.get_loaded_tape_ids()
+        if tape_ids:
+            loaded = [t for t in tape_ids if t in loaded]
+
+        if not loaded:
+            return {
+                "answer": "No tapes are currently loaded. Toggle at least one tape on.",
+                "source_tapes": [],
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
+        # Query rewriting
+        history_dicts = chat_history or []
+        search_query = query
+        if history_dicts:
+            search_query = self.synthesizer.rewrite_query(query, history_dicts)
+
+        # Intent classification
+        intent = self.synthesizer.classify_intent(search_query)
+
+        # Retrieval — use omni mode to search across all loaded tapes
+        use_omni = len(loaded) > 1
+        results = self.player.play(
+            search_query,
+            top_k=config.get("retrieval", "top_k", 5),
+            omni=use_omni,
+            intent=intent,
+        )
+
+        # Filter results to only loaded tapes
+        results = [r for r in results if r.get("tape") in loaded]
+
+        # Generation
+        answer = self.synthesizer.generate_answer(
+            query,
+            results,
+            chat_history=history_dicts,
+            max_tokens=config.get("synthesis", "max_tokens", 8192),
+        )
+
+        source_tapes = list({r.get("tape", "unknown") for r in results})
+
+        return {
+            "answer": answer,
+            "source_tapes": source_tapes,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
