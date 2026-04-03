@@ -1,8 +1,8 @@
 # ─── Cassette AI — Development Makefile ───
 #
 # Usage:
-#   make dev          Start backend + frontend (with pre-flight checks)
-#   make init         Initialize provider + ingest test data (backend must be running)
+#   make dev          Start backend + frontend, auto-init provider + tape
+#   make init         Initialize provider + ingest tape (backend must be running)
 #   make stop         Kill any processes on ports 8000/5173
 #   make clean        Stop processes and remove generated artifacts
 #
@@ -17,8 +17,8 @@ SHELL := /bin/bash
 
 PROVIDER   ?= ollama
 MODEL      ?= gemma3:4b
-TAPE       ?= test-tape
-DATA_DIR   ?= $(CURDIR)/backend/test_raw_data
+TAPE       ?= master-tape
+DATA_DIR   ?= $(CURDIR)/backend/raw_data
 
 BACKEND_PORT  := 8000
 FRONTEND_PORT := 5173
@@ -36,6 +36,10 @@ preflight:
 		echo "ERROR: frontend/node_modules missing. Run: cd frontend && npm install"; \
 		exit 1; \
 	fi
+	@mkdir -p backend/raw_data
+	@if [ -z "$$(ls -A $(DATA_DIR) 2>/dev/null)" ]; then \
+		echo "WARNING: $(DATA_DIR) is empty. Add .txt/.md/.pdf files for ingestion."; \
+	fi
 	@echo "All checks passed."
 
 # ─── Dev server (backend + frontend) ───
@@ -45,7 +49,16 @@ preflight:
 
 dev: preflight stop
 	@echo "── Starting Cassette AI dev servers ──"
-	@trap 'echo; echo "── Shutting down ──"; kill 0 2>/dev/null; wait 2>/dev/null; exit 0' INT TERM EXIT; \
+	@cleanup() { \
+		echo; echo "── Shutting down ──"; \
+		kill 0 2>/dev/null; \
+		sleep 0.5; \
+		lsof -ti:$(BACKEND_PORT) | xargs kill -9 2>/dev/null || true; \
+		lsof -ti:$(FRONTEND_PORT) | xargs kill -9 2>/dev/null || true; \
+		wait 2>/dev/null; \
+		echo "All processes stopped."; \
+	}; \
+	trap cleanup INT TERM HUP EXIT; \
 	cd backend && uv run uvicorn server:app --reload --host 127.0.0.1 --port $(BACKEND_PORT) & \
 	BACKEND_PID=$$!; \
 	cd frontend && npm run dev -- --port $(FRONTEND_PORT) & \
@@ -54,6 +67,32 @@ dev: preflight stop
 	echo "Frontend PID: $$FRONTEND_PID → http://localhost:$(FRONTEND_PORT)"; \
 	echo "Swagger docs → http://127.0.0.1:$(BACKEND_PORT)/docs"; \
 	echo ""; \
+	( \
+		elapsed=0; \
+		while [ $$elapsed -lt $(MAX_WAIT) ]; do \
+			if curl -sf $(HEALTH_URL) >/dev/null 2>&1; then break; fi; \
+			sleep 1; elapsed=$$((elapsed + 1)); \
+		done; \
+		if [ $$elapsed -ge $(MAX_WAIT) ]; then \
+			echo "ERROR: Backend did not start within $(MAX_WAIT)s. Run 'make init' manually."; \
+		else \
+			echo ""; \
+			echo "── Auto-initializing: $(PROVIDER)/$(MODEL) + tape '$(TAPE)' ──"; \
+			curl -sf -X POST http://127.0.0.1:$(BACKEND_PORT)/api/providers \
+				-H "Content-Type: application/json" \
+				-d '{"provider": "$(PROVIDER)", "model": "$(MODEL)"}' | python3 -m json.tool; \
+			if [ -n "$$(ls -A $(DATA_DIR) 2>/dev/null)" ]; then \
+				curl -sf -X POST http://127.0.0.1:$(BACKEND_PORT)/api/tapes \
+					-H "Content-Type: application/json" \
+					-d '{"name": "$(TAPE)", "dataDir": "$(DATA_DIR)"}' | python3 -m json.tool; \
+				echo "Tape '$(TAPE)' ingestion started."; \
+			else \
+				echo "Skipping tape ingestion — $(DATA_DIR) is empty."; \
+			fi; \
+			echo ""; \
+			echo "Ready → http://localhost:$(FRONTEND_PORT)"; \
+		fi; \
+	) & \
 	echo "Press Ctrl-C to stop both servers."; \
 	wait
 
