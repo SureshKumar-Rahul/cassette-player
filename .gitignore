@@ -14,6 +14,7 @@ cassettes/
 raw_data/
 data/uploads/
 *.db
+.cache/
 
 # Secrets and Environment Variables
 .env

@@ -10,6 +10,8 @@ services:
       - ./backend/data/uploads:/app/data/uploads
       # Persist ChromaDB vectors
       - ./backend/cassettes:/app/cassettes
+      # Persist HuggingFace model cache (Re-Ranker, embeddings)
+      - ./backend/.cache:/app/.cache
       # Raw documents for directory-based ingestion
       - ./raw_data:/app/raw_data
       # Host config for API keys (read-only)
@@ -18,8 +20,12 @@ services:
       - DATABASE_URL=sqlite:///./cassette.db
       - OLLAMA_URL=http://host.docker.internal:11434/v1
       - UPLOAD_DIR=data/uploads
+      - PYTHONUNBUFFERED=1
+      - TRANSFORMERS_CACHE=/app/.cache/huggingface
+      - HF_HOME=/app/.cache/huggingface
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    shm_size: '2gb'
     stop_grace_period: 15s
     restart: unless-stopped
 
