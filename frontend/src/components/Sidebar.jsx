@@ -1,0 +1,89 @@
+import { useCassetteEngine } from '../hooks/useCassetteEngine'
+import MemoryCard from './MemoryCard'
+
+export default function Sidebar({ isOpen, onClose, onCreateTape }) {
+  const { tapes, togglingIds, actions } = useCassetteEngine()
+
+  return (
+    <>
+      {/* Mobile overlay */}
+      {isOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 z-30 lg:hidden backdrop-blur-sm"
+          onClick={onClose}
+        />
+      )}
+
+      <aside
+        className={`fixed lg:static inset-y-0 left-0 h-full w-[280px] bg-charcoal flex flex-col shadow-[4px_0_15px_rgba(0,0,0,0.5)] z-40 transition-transform duration-300 ease-in-out ${
+          isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+      >
+        {/* Header */}
+        <div className="px-6 py-8 flex flex-col gap-1">
+          <div className="flex justify-between items-center">
+            <h2 className="font-headline font-bold text-lg tracking-widest text-on-surface">
+              Memory Modules
+            </h2>
+            <button
+              onClick={onClose}
+              className="lg:hidden text-on-surface-variant hover:text-white transition-colors"
+            >
+              <span className="material-symbols-outlined">close</span>
+            </button>
+          </div>
+          <p className="font-headline text-[10px] text-secondary tracking-tighter opacity-80 uppercase">
+            VINTAGE_HARDWARE_V1
+          </p>
+        </div>
+
+        {/* Card list */}
+        <nav className="flex-1 px-4 overflow-y-auto flex flex-col gap-4 py-2 custom-scrollbar">
+          {tapes.map((tape) => (
+            <MemoryCard
+              key={tape.id}
+              id={tape.id}
+              title={tape.name}
+              subtext={tape.description}
+              isLoaded={tape.isLoaded}
+              isToggling={togglingIds.has(tape.id)}
+              onToggle={actions.toggleModule}
+            />
+          ))}
+        </nav>
+
+        {/* Create tape button */}
+        <div className="px-4 py-3">
+          <button
+            onClick={onCreateTape}
+            className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dashed border-secondary/30 text-secondary/70 hover:border-secondary/60 hover:text-secondary hover:bg-secondary/5 hover:shadow-[0_0_20px_rgba(255,0,255,0.08)] transition-all duration-300 group"
+          >
+            <span className="material-symbols-outlined text-[18px] transition-transform duration-300 group-hover:rotate-90">
+              add
+            </span>
+            <span className="text-[10px] font-headline font-bold uppercase tracking-widest">
+              Create Tape
+            </span>
+          </button>
+        </div>
+
+        {/* User badge */}
+        <div className="p-6 mt-auto">
+          <div className="flex items-center gap-3 p-3 bg-surface-container rounded-xl transition-all duration-300 ease-in-out hover:bg-surface-container-high cursor-pointer">
+            <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-primary to-secondary p-px">
+              <div className="w-full h-full bg-charcoal rounded-[7px] flex items-center justify-center">
+                <span className="material-symbols-outlined text-[18px] text-on-surface">
+                  person
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-col overflow-hidden">
+              <span className="text-xs font-bold truncate">SYS_ADMIN_01</span>
+              <span className="text-[9px] text-primary animate-pulse">UPTIME: 99.9%</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </>
+  )
+}

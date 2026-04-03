@@ -62,6 +62,20 @@ export interface AskResponse {
   timestamp: string
 }
 
+// ─── Providers ───
+
+export interface ProviderInfo {
+  name: string
+  models: string[]
+  hasKey: boolean
+}
+
+export interface ProviderList {
+  activeProvider: string
+  activeModel: string
+  providers: ProviderInfo[]
+}
+
 // ─── Ingestion Status ───
 
 export interface TapeStatus {

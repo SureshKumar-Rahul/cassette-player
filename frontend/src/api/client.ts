@@ -5,6 +5,7 @@ import type {
   TapeModule,
   TapeToggleResponse,
   TapeStatus,
+  ProviderList,
   AskRequest,
   AskResponse,
 } from '../types/api'
@@ -156,6 +157,24 @@ export async function toggleTape(tapeId: string): Promise<TapeToggleResponse> {
 export async function fetchTapeStatus(tapeId: string): Promise<TapeStatus> {
   const { data } = await client.get<TapeStatus>(`/tapes/${tapeId}/status`)
   return data
+}
+
+export async function fetchProviders(): Promise<ProviderList> {
+  const { data } = await client.get<ProviderList>('/providers')
+  return data
+}
+
+export async function switchProvider(provider: string, model?: string): Promise<{ provider: string; model: string }> {
+  const { data } = await client.post('/providers', { provider, model })
+  return data
+}
+
+export async function uploadToTape(tapeName: string, files: File[]): Promise<void> {
+  const form = new FormData()
+  files.forEach((f) => form.append('files', f))
+  await client.post(`/tapes/${tapeName}/upload`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
 }
 
 export async function askQuestion(request: AskRequest): Promise<AskResponse> {
