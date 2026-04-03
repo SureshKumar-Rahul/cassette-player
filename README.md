@@ -14,34 +14,42 @@ The primary goal of Cassette AI is to provide a clean, highly optimized, and mod
 
 ## 📁 Architecture
 
-The system is split into three primary engines:
+The system is split into five primary engines:
 
-1.  **`CassetteRecorder` (Ingestion):** 
+1.  **`CassetteRecorder` (Ingestion):**
     - Reads `.txt`, `.md`, and `.pdf` files from `raw_data/` (or any custom directory).
-    - Features **Parallel Parsing** using multi-threading for fast, multi-core ingestion.
-    - **Upserts** chunks into a specific ChromaDB "tape" (Collection), automatically handling embeddings and preventing duplicates if a file is updated.
+    - Features **Parallel Parsing** using `ProcessPoolExecutor` with smart RAM-based worker scaling.
+    - **Parent/Child Chunk Strategy:** Embeds small child chunks for precise retrieval, returns full parent chunks for richer context.
+    - **Hierarchical Summarization:** Generates document-level and tape-level summaries during ingestion for broad queries.
+    - **True Sync:** MD5 hash-based change detection, automatic pruning of deleted files, Dead Letter Queue for failed documents.
 
 2.  **`CassettePlayer` (Retrieval):**
-    - Connects to the local ChromaDB storage.
-    - Performs lightning-fast Approximate Nearest Neighbor (ANN) searches to retrieve relevant context and precise provenance metadata (Source File & Page Number).
-    - Uses **Cross-Encoder Re-Ranking** for maximum search precision.
+    - Performs Approximate Nearest Neighbor (ANN) searches with precise provenance metadata (Source File & Page Number).
+    - **Cross-Encoder Re-Ranking** via sentence-transformers for maximum search precision (toggleable for fast mode).
+    - **Omni-Search:** Federated retrieval across all tapes simultaneously with per-tape parallel queries.
+    - **HyDE (Hypothetical Document Embeddings):** LLM generates a hypothetical answer to improve semantic retrieval accuracy.
+    - **Intent Classification:** Routes queries to hierarchical summaries (broad) or content chunks (specific).
 
 3.  **`CassetteSynthesizer` (Generation):**
-    - Built on the official `openai` and `anthropic` SDKs for absolute security.
-    - Universally supports **Ollama, OpenAI, Anthropic, Groq, and Gemini**, or any custom OpenAI-compatible server.
-    - Synthesizes natural language answers with explicit citations.
-    - Uses **Conversational Query Rewriting** to intelligently answer follow-up questions.
+    - Universally supports **Ollama, OpenAI, Anthropic, Groq, and Gemini**, or any OpenAI-compatible server.
+    - Synthesizes natural language answers with **mandatory inline citations** (`[Source: file | Page: n]`).
+    - **Conversational Query Rewriting** for accurate follow-up question handling.
+    - **Dynamic Context Windows** with `tiktoken`-based truncation and safety buffers.
+    - **Markdown-formatted responses** with structured output (headers, lists, code blocks, bold).
 
 4.  **`CassetteEngine` (Web API Orchestrator):**
-    - Thin FastAPI-powered orchestrator that bridges the React frontend to the three engines above.
+    - FastAPI-powered orchestrator bridging the React frontend to the three engines above.
     - Dynamically discovers tapes from ChromaDB at startup (no hardcoded state).
-    - Supports runtime provider/model switching via REST API.
-    - Background ingestion via `asyncio.to_thread` — file uploads and directory ingestion don't block the server.
-    - Full RAG pipeline: query rewriting → intent classification → retrieval → generation.
+    - Runtime provider/model switching via REST API with dynamic Ollama model discovery.
+    - Background ingestion and evaluation via `asyncio.to_thread` with SQLite state persistence.
+    - **Idempotent startup:** Pre-flight cleanup kills zombie processes and leaked semaphores before boot.
+    - Signal-aware graceful shutdown: disposes DB connections, releases GPU memory, cancels async tasks.
 
 5.  **`CassetteEvaluator` (Scientific Testing):**
-    - Integrates with the **RAGAS** framework.
-    - Uses an "LLM-as-a-Judge" to mathematically score the pipeline on Context Precision, Context Recall, Faithfulness, and Answer Relevancy.
+    - Integrates with the **RAGAS** framework for mathematical pipeline scoring.
+    - **Web-triggered:** Run evaluations from the UI — generates synthetic Q&A pairs from tape content.
+    - Scores **Faithfulness**, **Answer Relevancy**, and **Context Precision** (stored in SQLite, survives restarts).
+    - Supports all providers as the judge LLM with HuggingFace embeddings fallback.
 
 ## 🚀 Quick Start
 
@@ -50,8 +58,8 @@ The system is split into three primary engines:
 Ensure you have Python 3.11+ and the [uv](https://github.com/astral-sh/uv) package manager installed. For the Web UI, you also need Node.js 18+.
 
 ```bash
-# Clone the repository (pulling the latest V3 architecture branch)
-git clone -b v2-chroma https://github.com/SureshKumar-Rahul/cassette-player.git
+# Clone the repository
+git clone -b v3-web-ui https://github.com/SureshKumar-Rahul/cassette-player.git
 cd cassette-player
 
 # ── Backend (CLI + API Server) ──
@@ -71,22 +79,38 @@ Run the full stack (FastAPI backend + Nginx frontend) without installing Python 
 docker compose up --build
 ```
 
-Open **http://localhost:5173**. The frontend proxies `/api/*` to the backend container. Use the Settings gear to select a provider and the sidebar "Create Tape" button to upload documents — no CLI needed.
+Open **http://localhost:5173**. The frontend (Nginx) proxies `/api/*` to the backend container. Use the Settings gear to select a provider and the sidebar "Create Tape" button to upload documents — no CLI needed.
 
-Ollama is reached via `host.docker.internal` (works on macOS/Windows Docker Desktop and Linux with the `host-gateway` extra host). Data is persisted to `backend/cassette.db`, `backend/data/uploads/`, and `backend/cassettes/`.
+Ollama is reached via `host.docker.internal`. Data is persisted via bind mounts: `backend/cassette.db`, `backend/data/uploads/`, `backend/cassettes/`, and `backend/.cache/` (HuggingFace model cache).
 
-### 2. Prepare Raw Data
+Docker-specific optimizations:
+- `shm_size: 2gb` for RAGAS/pyarrow shared memory requirements
+- `TRANSFORMERS_CACHE` volume for persistent Re-Ranker model downloads
+- `proxy_*_timeout: 300s` in Nginx for long-running evaluations and HyDE searches
+- `tini` as PID 1 in both containers for proper signal handling
 
-Place any text files, PDFs, or Markdown files you want to index into the `raw_data/` directory (or a custom directory).
+### 2. Usage
+
+#### Make (Recommended for Development)
 
 ```bash
-mkdir -p raw_data
-echo "Cassette AI uses hot-swappable memory components." > raw_data/sample.txt
+make dev
 ```
 
-### 3. Usage
+This single command runs pre-flight checks, kills stale processes, starts both servers, waits for the backend health check, auto-configures the provider, and ingests documents from `raw_data/` if present. Ctrl-C cleanly shuts down everything.
 
-#### Web UI (Recommended)
+```bash
+# Override defaults
+make dev PROVIDER=gemini MODEL=gemini-2.5-flash TAPE=research DATA_DIR=/path/to/docs
+
+# Other targets
+make init          # Re-run provider + tape setup (servers must be running)
+make stop          # Kill processes on ports 8000/5173
+make clean         # Stop + remove cache artifacts
+make clean-sys     # Nuclear: kill all uvicorn/vite + purge /dev/shm semaphores
+```
+
+#### Web UI (Manual)
 
 ```bash
 # Terminal 1: Start the FastAPI backend
@@ -96,119 +120,76 @@ cd backend && uv run uvicorn server:app --reload
 cd frontend && npm run dev
 ```
 
-Open **http://localhost:5173** in your browser. The Vite dev server proxies `/api/*` requests to the backend on port 8000.
-
-**First-time setup:**
-1. Switch to a working LLM provider (default is Ollama with `llama3`):
-   ```bash
-   # Use a local Ollama model
-   curl -X POST http://localhost:8000/api/providers \
-     -H "Content-Type: application/json" \
-     -d '{"provider": "ollama", "model": "gemma3:4b"}'
-
-   # Or use a cloud provider (requires API key in env/.env/~/.config/cassette-ai/config)
-   curl -X POST http://localhost:8000/api/providers \
-     -H "Content-Type: application/json" \
-     -d '{"provider": "gemini"}'
-   ```
-2. Ingest documents into a tape:
-   ```bash
-   curl -X POST http://localhost:8000/api/tapes \
-     -H "Content-Type: application/json" \
-     -d '{"name": "my-docs", "dataDir": "/absolute/path/to/your/documents"}'
-   ```
-3. Or upload files directly:
-   ```bash
-   curl -X POST http://localhost:8000/api/tapes/my-docs/upload \
-     -F "files=@document.pdf" -F "files=@notes.md"
-   ```
-
-Tapes appear in the sidebar once ingestion completes. Toggle them on/off to control which knowledge is used for retrieval.
-
-The interactive API docs are also available at **http://localhost:8000/docs** (Swagger UI).
+Open **http://localhost:5173**. On first boot:
+1. The **Settings Modal** auto-opens if no provider is configured — select a provider and model from the dropdown.
+2. Click **"Create Tape"** in the sidebar to upload `.txt`, `.pdf`, `.md` files via drag-and-drop.
+3. The ingestion polling system shows real-time progress and toasts on completion.
+4. Toggle **Omni-Search** in the sidebar to search across all tapes simultaneously.
+5. Open Settings to configure **HyDE**, **Neural Re-Ranking**, **Top-K**, and **Max Tokens**.
 
 #### CLI
-
-You can also run the full interactive RAG pipeline via the CLI in default auto-mode:
 
 ```bash
 cd backend && uv run cassette
 ```
 
-**First Run Experience & API Keys:**
-Cassette AI defaults to **100% Air-Gapped Mode** using your local Ollama instance (default model: `llama3`). No data leaves your machine. However, if you prefer to use a cloud provider (OpenAI, Gemini, Anthropic, Groq), you can switch seamlessly using the `--provider` flag (e.g., `cassette --play --provider openai`).
+Cassette AI defaults to **100% Air-Gapped Mode** using your local Ollama instance. No data leaves your machine unless you explicitly opt-in to a cloud provider.
 
-Cassette AI provides three secure ways to configure your API keys (e.g., `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`):
-
-1. **The Automatic Interactive Prompt (Easiest & Most Secure):**
-   If you run a command requiring a cloud provider and no key is found, Cassette AI will pause and securely prompt you in the terminal. Once entered, the key is saved to `~/.config/cassette-ai/config` with strict `600` (owner-only) permissions, so you never have to enter it again across any project.
-2. **Project-Specific `.env` File:**
-   Create a `.env` file in your current working directory and add your keys (e.g., `OPENAI_API_KEY="sk-..."`). Cassette AI automatically loads this on startup.
-3. **System Environment Variables:**
-   Export the key in your terminal session or CI/CD pipeline (e.g., `export ANTHROPIC_API_KEY="sk-ant-..."`).
-
-#### 🎛️ Advanced CLI Usage
-
-Cassette AI provides flexible CLI arguments to manage multiple document sets and tapes, as well as offline synthesis:
+API keys are managed via three tiers (highest priority first):
+1. System environment variables (`export OPENAI_API_KEY=...`)
+2. Project `.env` file
+3. Global config at `~/.config/cassette-ai/config` (auto-prompted on first use, `600` permissions)
 
 ```bash
-# Record a new tape from a specific directory
-cassette --record --data-dir my_research --tape science_tape
-
-# Play (chat with) an existing tape
-cassette --play --tape science_tape
-
-# View your database
-cassette --list                                # See all available tapes and their sizes
-cassette --inspect --tape science_tape         # See exactly which files are indexed inside
-
-# Omni-Search & Advanced Retrieval
-cassette --play --omni                         # Search across EVERY tape simultaneously
-cassette --play --tape science --top-k 10      # Retrieve the top 10 chunks instead of 5
-cassette --play --hyde                         # Enable Hypothetical Document Embeddings for smarter search
-cassette --play --fast                         # Disable Neural Re-Ranker for instant retrieval on older CPUs
-cassette --play --max-tokens 16000             # Increase the dynamic token limit for massive context
-
-# Pipeline Management
-cassette --retry-failed --tape science         # Retry parsing only the files that failed previously (DLQ)
-cassette --evaluate tests.json --provider groq # Mathematically score the pipeline using Ragas
-cassette --vacuum                              # Physically purge deleted 'ghost' chunks and recover SSD space
-
-# Universal Engine Selection
-cassette --provider groq --model llama3-70b-8192   # Use Groq Cloud
-cassette --provider anthropic --model claude-3-opus-20240229 # Use Anthropic
-cassette --provider gemini --model gemini-1.5-pro  # Use Google Gemini
-cassette --provider openai --api-base http://localhost:1234/v1 # Connect to a custom local server like LM Studio
+# Advanced CLI
+cassette --play --omni                         # Omni-Search across all tapes
+cassette --play --hyde                         # HyDE for smarter retrieval
+cassette --play --fast                         # Disable Re-Ranker for instant results
+cassette --play --top-k 10 --max-tokens 16000  # Tune retrieval depth and context window
+cassette --evaluate tests.json --provider groq  # RAGAS evaluation
+cassette --vacuum                              # Reclaim SSD space from deleted chunks
 ```
 
 ## 🌐 API Endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/status` | System status and hardware info |
+| `GET` | `/api/status` | System status (Active/Offline) and hardware info |
 | `GET` | `/api/tapes` | List all tapes with chunk counts and toggle state |
-| `POST` | `/api/tapes/{id}/toggle` | Toggle a tape on/off for retrieval |
 | `POST` | `/api/tapes` | Create a tape from a server-side directory (202, background) |
 | `POST` | `/api/tapes/{id}/upload` | Upload files to a tape (202, background) |
-| `GET` | `/api/providers` | List available LLM providers and their key status |
-| `POST` | `/api/providers` | Switch the active provider and model |
-| `POST` | `/api/ask` | Send a query through the full RAG pipeline |
+| `POST` | `/api/tapes/{id}/toggle` | Toggle a tape on/off for retrieval |
+| `GET` | `/api/tapes/{id}/status` | Poll ingestion status (pending/ingesting/ready/failed) |
+| `POST` | `/api/tapes/{id}/evaluate` | Trigger RAGAS evaluation (202, background) |
+| `GET` | `/api/tapes/{id}/evaluation` | Fetch evaluation scores |
+| `GET` | `/api/providers` | List providers with installed models and key status |
+| `POST` | `/api/providers` | Switch active provider and model |
+| `POST` | `/api/ask` | Query with full RAG pipeline (supports omni, HyDE, re-ranker, top-k, max-tokens) |
+
+Interactive Swagger docs available at **http://localhost:8000/docs**.
 
 ## 🔐 Security & Privacy
 
-- **100% Telemetry Free:** ChromaDB telemetry (`ANONYMIZED_TELEMETRY`) is explicitly hard-killed before booting. Cassette AI guarantees zero silent pings.
-- **No Serialization Exploits:** V3 relies entirely on ChromaDB's embedded storage, completely avoiding unsafe `pickle` vulnerabilities common in other RAG implementations.
-- **Path Sanitization:** Cassette names are strictly validated to prevent path traversal attacks.
-- **Data Privacy (Default Offline):** Cassette AI is **Privacy-First**. By default, it uses local Ollama models. Your text chunks are only sent to an external API if you explicitly opt-in using the `--provider` flag.
-- **Permissions:** Configuration directories and secret files are created with owner-only (`700`/`600`) access.
+- **100% Telemetry Free:** ChromaDB telemetry (`ANONYMIZED_TELEMETRY`) is explicitly hard-killed before booting.
+- **No Serialization Exploits:** V3 relies entirely on ChromaDB's embedded storage, avoiding unsafe `pickle` vulnerabilities.
+- **Prompt Injection Defense:** Retrieved context is sandboxed in the user message; system instructions are in the system role. Chat history is JSON-serialized to prevent role injection.
+- **Path Sanitization:** Cassette names are strictly validated against path traversal attacks.
+- **Data Privacy (Default Offline):** Uses local Ollama models by default. Data only leaves your machine if you explicitly select a cloud provider.
+- **Permissions:** Config directories and API key files use owner-only (`700`/`600`) access.
 
-## ✨ Key Features Implemented
+## ✨ Key Features
 
-- **Scientific Evaluation (Ragas):** Use an LLM as a judge to mathematically score Context Precision, Recall, and Faithfulness. Prove your tuning adjustments work instead of relying on a "vibe check".
-- **Omni-Search (V3 Engine):** Vectors are unified into a single database. Use the `--omni` flag to shatter silos and search across your entire knowledge base instantly.
-- **Dynamic Context Windows:** Automatically uses `tiktoken` to estimate prompt sizes and gracefully truncate old chat history or low-ranked chunks to prevent silent OOM and LLM hallucination errors.
-- **Intelligent Parsing & Chunking:** Uses `pymupdf4llm` to extract complex PDFs (tables, columns) into structured Markdown. LangChain's `MarkdownTextSplitter` respects headers and tables, ensuring structural meaning isn't destroyed during embedding.
-- **True Sync & Upserts:** Edit or delete your documents and re-run. The system automatically detects missing files on your hard drive and prunes their ghost chunks from ChromaDB. Modified files are explicitly overwritten without duplicating data.
-- **Conversational Memory:** Cassette AI maintains a sliding window of your chat history and automatically rewrites follow-up queries for accurate context retrieval.
-- **Dead Letter Queue (DLQ):** If a corrupted PDF crashes the parser, the system logs it to a DLQ and continues. Users can recover gracefully with `--retry-failed` without re-indexing the entire directory.If a corrupted PDF crashes the parser, the system logs it to a DLQ and continues. Users can recover gracefully with `--retry-failed` without re-indexing the entire directory.
-- **Database Maintenance:** Use `--vacuum` to physically rewrite the underlying SQLite databases, recovering wasted SSD space from tombstoned ghost vectors.
+- **Web UI with Synthwave Analog Design:** Dark glassmorphism aesthetic with Framer Motion animations, neon cyan/magenta accents, responsive layout.
+- **Dynamic Provider Selection:** Switch between Ollama, OpenAI, Anthropic, Groq, and Gemini at runtime via the Settings modal — Ollama models auto-discovered.
+- **Drag-and-Drop Upload:** Create tapes by uploading files directly from the browser — no CLI or server-side paths needed.
+- **RAGAS Diagnostics:** Run scientific evaluations from the UI with animated score bars (Faithfulness, Relevancy, Precision).
+- **Markdown Rendering:** AI responses rendered as GitHub-flavored Markdown with syntax-highlighted code blocks (lazy-loaded Prism).
+- **Omni-Search:** Federated retrieval across all tapes with a single sidebar toggle.
+- **HyDE + Re-Ranking:** Configurable advanced retrieval via Settings — hypothetical embeddings and Cross-Encoder re-ranking.
+- **Ingestion Polling:** Real-time status tracking with toast notifications when tapes finish indexing.
+- **Onboarding Flow:** Auto-opens Settings if no provider is configured; locks chat input until setup is complete.
+- **Idempotent Startup:** Pre-flight cleanup kills zombie processes and leaked semaphores before boot.
+- **Hierarchical RAG:** Document and tape-level summaries for broad "summarize this" queries.
+- **True Sync & Upserts:** MD5-based change detection, automatic pruning, Dead Letter Queue for failed documents.
+- **Dynamic Context Windows:** `tiktoken`-based prompt size estimation with graceful truncation.
+- **Database Maintenance:** `--vacuum` to physically reclaim SSD space from tombstoned chunks.
