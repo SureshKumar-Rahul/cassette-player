@@ -1,15 +1,32 @@
 services:
-  cassette:
-    build: .
-    # Use host network so the container can natively connect to localhost:11434 (Ollama)
-    network_mode: "host"
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
     volumes:
-      # Mount the local raw_data directory so the container can index your files
-      - ./raw_data:/app/raw_data
-      # Mount the local cassettes directory to persist the ChromaDB vector database
+      # Persist ChromaDB vectors across restarts
       - ./cassettes:/app/cassettes
-      # Mount the host XDG config directory to persist your API keys and config.toml
-      - ~/.config/cassette-ai:/root/.config/cassette-ai
-    # Example: Override this command when running to perform specific actions:
-    # docker compose run --rm cassette --play --omni
-    command: ["--help"]
+      # Persist SQLite ingestion task DB
+      - backend-data:/app/data
+      # Raw documents for directory-based ingestion
+      - ./raw_data:/app/raw_data
+      # Host config for API keys
+      - ~/.config/cassette-ai:/root/.config/cassette-ai:ro
+    environment:
+      - DATABASE_URL=sqlite:///./cassette.db
+      - OLLAMA_URL=http://host.docker.internal:11434/v1
+      - UPLOAD_DIR=data/uploads
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  backend-data:
