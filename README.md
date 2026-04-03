@@ -63,17 +63,17 @@ cd ../frontend
 npm install
 ```
 
-#### 🐳 Docker Installation (Alternative)
-If you don't want to install Python dependencies or deal with C++ build tools, you can run Cassette AI natively containerized via Docker:
+#### 🐳 Docker (Alternative)
+
+Run the full stack (FastAPI backend + Nginx frontend) without installing Python or Node locally. Requires Docker and Ollama running on the host.
 
 ```bash
-# Build the container
-docker compose build
-
-# Run any Cassette CLI command through Docker!
-docker compose run --rm cassette --record --tape finance
-docker compose run --rm cassette --play --omni
+docker compose up --build
 ```
+
+Open **http://localhost:5173**. The frontend proxies `/api/*` to the backend container. Use the Settings gear to select a provider and the sidebar "Create Tape" button to upload documents — no CLI needed.
+
+Ollama is reached via `host.docker.internal` (works on macOS/Windows Docker Desktop and Linux with the `host-gateway` extra host). Data is persisted to `backend/cassette.db`, `backend/data/uploads/`, and `backend/cassettes/`.
 
 ### 2. Prepare Raw Data
 
