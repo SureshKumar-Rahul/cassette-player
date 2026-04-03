@@ -14,18 +14,33 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
 
   useEffect(() => {
     if (!isOpen) return
+    // Guard: don't re-fetch if we already have data
+    if (providers) return
+
     setFetchError(false)
+
+    let cancelled = false
+    const timeout = setTimeout(() => {
+      if (!cancelled && !providers) setFetchError(true)
+    }, 10000)
+
     fetchProviders()
       .then((data) => {
+        if (cancelled) return
         setProviders(data)
         setSelectedProvider(data.activeProvider)
         setSelectedModel(data.activeModel)
       })
       .catch(() => {
+        if (cancelled) return
         setFetchError(true)
-        toast.error('Failed to load providers')
       })
-  }, [isOpen, toast])
+
+    return () => {
+      cancelled = true
+      clearTimeout(timeout)
+    }
+  }, [isOpen, providers])
 
   const currentProviderInfo = providers?.providers.find((p) => p.name === selectedProvider)
   const availableModels = currentProviderInfo?.models || []
@@ -40,6 +55,12 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
     [providers],
   )
 
+  const handleClose = useCallback(() => {
+    setProviders(null)
+    setFetchError(false)
+    onClose()
+  }, [onClose])
+
   const handleSave = useCallback(async () => {
     if (!selectedModel) {
       toast.error('Select a model first')
@@ -50,18 +71,17 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
       const result = await switchProvider(selectedProvider, selectedModel)
       toast.success(`Switched to ${result.provider} / ${result.model}`)
       onSaved?.()
-      onClose()
     } catch {
       toast.error('Failed to switch provider')
     } finally {
       setSaving(false)
     }
-  }, [selectedProvider, selectedModel, toast, onSaved, onClose])
+  }, [selectedProvider, selectedModel, toast, onSaved])
 
   return (
     <AnimatePresence>
       {isOpen && (
-        <ModalBackdrop onClose={onClose}>
+        <ModalBackdrop onClose={handleClose}>
           <div className="p-6 border-b border-white/5">
             <div className="flex items-center justify-between">
               <div>
@@ -73,7 +93,7 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
                 </p>
               </div>
               <button
-                onClick={onClose}
+                onClick={handleClose}
                 className="text-on-surface-variant hover:text-white transition-colors"
               >
                 <span className="material-symbols-outlined">close</span>
@@ -174,7 +194,7 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
 
           <div className="p-6 border-t border-white/5 flex justify-end gap-3">
             <button
-              onClick={onClose}
+              onClick={handleClose}
               className="px-5 py-2 rounded-full text-[10px] font-headline font-bold uppercase tracking-widest text-on-surface-variant hover:text-white transition-colors"
             >
               Cancel
