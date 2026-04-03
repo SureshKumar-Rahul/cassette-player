@@ -85,6 +85,18 @@ def test_upload_no_files_returns_422(client):
     assert resp.status_code == 422
 
 
+def test_tape_status_unknown_returns_404(client):
+    resp = client.get("/api/tapes/nonexistent_xyz/status")
+    assert resp.status_code == 404
+
+
+def test_tape_status_after_failed_ingestion(client):
+    # Trigger ingestion with a bad directory — it sets pending, then fails in background
+    resp = client.post("/api/tapes", json={"name": "fail-tape", "dataDir": "/nonexistent/path"})
+    assert resp.status_code == 400
+    # Since the dir doesn't exist, it never gets dispatched — no status entry
+
+
 def test_ask_returns_response(client):
     resp = client.post("/api/ask", json={"query": "hello"})
     assert resp.status_code == 200

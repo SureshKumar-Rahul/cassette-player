@@ -101,3 +101,8 @@ class IngestionStatusResponse(CamelModel):
     status: str
     message: str
     tape_id: str | None = None
+
+
+class TapeStatusResponse(CamelModel):
+    status: str
+    error: str | None = None

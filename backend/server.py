@@ -21,6 +21,7 @@ from models import (
     SystemStatusResponse,
     TapeCreateRequest,
     TapeModuleResponse,
+    TapeStatusResponse,
     TapeToggleResponse,
 )
 
@@ -90,6 +91,9 @@ async def create_tape(request: TapeCreateRequest):
             detail={"code": "DIR_NOT_FOUND", "message": f"Directory '{request.data_dir}' not found on server"},
         )
 
+    # Mark as pending before dispatching the background task
+    engine.ingestion_tasks[tape_name] = {"status": "pending", "error": None}
+
     # Run blocking ingestion in a separate thread to avoid event loop starvation.
     # CassetteRecorder uses ProcessPoolExecutor internally, which is safe to call
     # from a thread — the child processes don't share the asyncio event loop.
@@ -114,6 +118,9 @@ async def upload_to_tape(tape_id: str, files: list[UploadFile]):
     if not files:
         raise HTTPException(status_code=400, detail={"code": "NO_FILES", "message": "No files provided"})
 
+    # Mark as pending before dispatching the background task
+    engine.ingestion_tasks[tape_id] = {"status": "pending", "error": None}
+
     # Write uploaded files to a secure temp directory
     tmp_dir = tempfile.mkdtemp(prefix=f"cassette_{tape_id}_")
     for upload in files:
@@ -134,6 +141,24 @@ async def upload_to_tape(tape_id: str, files: list[UploadFile]):
         "message": f"Uploading {len(files)} file(s) to tape '{tape_id}' in background",
         "tape_id": tape_id,
     }
+
+
+# ── Tape Status ──
+
+
+@app.get(
+    "/api/tapes/{tape_id}/status",
+    response_model=TapeStatusResponse,
+    responses={404: {"model": ApiError}},
+)
+async def get_tape_status(tape_id: str):
+    result = engine.get_tape_status(tape_id)
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "TAPE_NOT_FOUND", "message": f"Tape '{tape_id}' not found"},
+        )
+    return result
 
 
 # ── Providers ──

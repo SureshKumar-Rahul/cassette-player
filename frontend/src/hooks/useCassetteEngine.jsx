@@ -1,0 +1,220 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { fetchStatus, fetchTapes, toggleTape, askQuestion, fetchTapeStatus } from '../api/client'
+import { useToast } from './useToast'
+
+/**
+ * CassetteEngine — centralised state for the entire UI.
+ *
+ * Exposes:
+ *   status      — SystemStatus | null
+ *   tapes       — TapeModule[]
+ *   chat        — ChatMessage[]
+ *   isInferring — boolean  (AI is generating)
+ *   togglingIds — Set<string> (tape IDs currently mid-toggle)
+ *   actions     — { toggleModule, sendMessage, refreshStatus, refreshTapes }
+ */
+
+const EngineContext = createContext(null)
+
+// ─── Helpers ───
+
+function timestamp() {
+  const now = new Date()
+  return `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
+}
+
+function uid() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+// ─── Provider ───
+
+export function CassetteEngineProvider({ children }) {
+  const toast = useToast()
+
+  // ── Status ──
+  const [status, setStatus] = useState(null)
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      const data = await fetchStatus()
+      setStatus(data)
+    } catch {
+      setStatus({ status: 'Offline', hardware: '—', isOnline: false })
+    }
+  }, [])
+
+  // ── Tapes ──
+  const [tapes, setTapes] = useState([])
+  const [togglingIds, setTogglingIds] = useState(new Set())
+
+  const refreshTapes = useCallback(async () => {
+    try {
+      const data = await fetchTapes()
+      setTapes(data)
+    } catch {
+      toast.error('Failed to load memory modules')
+    }
+  }, [toast])
+
+  const toggleModule = useCallback(
+    async (tapeId) => {
+      // Guard: already toggling this tape
+      if (togglingIds.has(tapeId)) return
+
+      setTogglingIds((prev) => new Set(prev).add(tapeId))
+      try {
+        const result = await toggleTape(tapeId)
+        // Pessimistic update — only apply after 200 OK
+        setTapes((prev) =>
+          prev.map((t) => (t.id === result.id ? { ...t, isLoaded: result.isLoaded } : t)),
+        )
+        toast.success(
+          result.isLoaded ? `${tapeId} loaded` : `${tapeId} ejected`,
+        )
+      } catch {
+        toast.error(`Failed to toggle ${tapeId}`)
+      } finally {
+        setTogglingIds((prev) => {
+          const next = new Set(prev)
+          next.delete(tapeId)
+          return next
+        })
+      }
+    },
+    [togglingIds, toast],
+  )
+
+  // ── Ingestion polling ──
+  const [ingestingTapes, setIngestingTapes] = useState([])
+
+  const startIngestionPolling = useCallback((tapeName) => {
+    setIngestingTapes((prev) => (prev.includes(tapeName) ? prev : [...prev, tapeName]))
+  }, [])
+
+  useEffect(() => {
+    if (ingestingTapes.length === 0) return
+
+    const interval = setInterval(async () => {
+      for (const tapeName of ingestingTapes) {
+        try {
+          const result = await fetchTapeStatus(tapeName)
+          if (result.status === 'ready') {
+            setIngestingTapes((prev) => prev.filter((t) => t !== tapeName))
+            toast.success(`Tape "${tapeName}" is ready`)
+            refreshTapes()
+          } else if (result.status === 'failed') {
+            setIngestingTapes((prev) => prev.filter((t) => t !== tapeName))
+            toast.error(`Tape "${tapeName}" failed: ${result.error || 'Unknown error'}`)
+          }
+        } catch {
+          // Status endpoint not available yet — keep polling
+        }
+      }
+    }, 2000)
+
+    return () => clearInterval(interval)
+  }, [ingestingTapes, toast, refreshTapes])
+
+  // ── Chat ──
+  const [chat, setChat] = useState([
+    {
+      id: 'welcome',
+      role: 'assistant',
+      content:
+        "Welcome back to the Studio. All neural buffers have been purged. I'm ready to synthesize new audio modules or process your existing archive. What's the directive for today?",
+      timestamp: '14:20:01',
+      sourceTapes: [],
+    },
+  ])
+  const [isInferring, setIsInferring] = useState(false)
+
+  // Abort controller ref so we can cancel in-flight inference
+  const abortRef = useRef(null)
+
+  const sendMessage = useCallback(
+    async (text) => {
+      if (!text.trim() || isInferring) return
+
+      const userMsg = {
+        id: uid(),
+        role: 'user',
+        content: text,
+        timestamp: timestamp(),
+      }
+      setChat((prev) => [...prev, userMsg])
+      setIsInferring(true)
+
+      abortRef.current = new AbortController()
+
+      try {
+        // Build minimal history for context-aware rewriting (last 6 turns)
+        const historySlice = [...chat, userMsg].slice(-6).map(({ role, content }) => ({
+          role,
+          content,
+        }))
+
+        const loadedTapeIds = tapes.filter((t) => t.isLoaded).map((t) => t.id)
+
+        const response = await askQuestion({
+          query: text,
+          tapeIds: loadedTapeIds,
+          chatHistory: historySlice,
+        })
+
+        const aiMsg = {
+          id: uid(),
+          role: 'assistant',
+          content: response.answer,
+          timestamp: response.timestamp,
+          sourceTapes: response.sourceTapes,
+        }
+        setChat((prev) => [...prev, aiMsg])
+      } catch (err) {
+        if (err?.name !== 'CanceledError') {
+          toast.error('Inference failed — check model status')
+          // Append a visible error message in the chat stream
+          setChat((prev) => [
+            ...prev,
+            {
+              id: uid(),
+              role: 'assistant',
+              content: '⚠ Signal lost. The inference engine did not respond. Please retry.',
+              timestamp: timestamp(),
+              sourceTapes: [],
+            },
+          ])
+        }
+      } finally {
+        setIsInferring(false)
+        abortRef.current = null
+      }
+    },
+    [chat, tapes, isInferring, toast],
+  )
+
+  // ── Boot sequence — fetch status + tapes on mount ──
+  useEffect(() => {
+    refreshStatus()
+    refreshTapes()
+  }, [refreshStatus, refreshTapes])
+
+  // ── Context value ──
+  const value = {
+    status,
+    tapes,
+    chat,
+    isInferring,
+    togglingIds,
+    ingestingTapes,
+    actions: { toggleModule, sendMessage, refreshStatus, refreshTapes, startIngestionPolling },
+  }
+
+  return <EngineContext.Provider value={value}>{children}</EngineContext.Provider>
+}
+
+export function useCassetteEngine() {
+  const ctx = useContext(EngineContext)
+  if (!ctx) throw new Error('useCassetteEngine must be used within <CassetteEngineProvider>')
+  return ctx
+}

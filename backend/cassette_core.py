@@ -82,6 +82,9 @@ class CassetteEngine:
         # Tape toggle state: tape_id -> bool (True = loaded for retrieval)
         self.tape_toggle: dict[str, bool] = {}
 
+        # Ingestion state tracking: tape_id -> {"status": str, "error": str|None}
+        self.ingestion_tasks: dict[str, dict] = {}
+
         # Discover existing tapes from ChromaDB
         self._discover_tapes()
 
@@ -232,18 +235,35 @@ class CassetteEngine:
         """Blocking ingestion — meant to be called via asyncio.to_thread."""
         data_path = Path(data_dir)
         if not data_path.exists():
+            self.ingestion_tasks[tape_name] = {"status": "failed", "error": f"Directory not found: {data_dir}"}
             raise FileNotFoundError(f"Data directory not found: {data_dir}")
 
-        self.recorder.record_directory(
-            tape_name=tape_name,
-            data_path=data_path,
-            storage_dir=self.cassette_dir,
-            synthesizer=self.synthesizer,
-        )
-        # Register the new tape as loaded
-        self.tape_toggle[tape_name] = True
-        # Reconnect player so it sees the new data
-        self._init_player()
+        self.ingestion_tasks[tape_name] = {"status": "ingesting", "error": None}
+        try:
+            self.recorder.record_directory(
+                tape_name=tape_name,
+                data_path=data_path,
+                storage_dir=self.cassette_dir,
+                synthesizer=self.synthesizer,
+            )
+            # Register the new tape as loaded
+            self.tape_toggle[tape_name] = True
+            # Reconnect player so it sees the new data
+            self._init_player()
+            self.ingestion_tasks[tape_name] = {"status": "ready", "error": None}
+        except Exception as e:
+            logger.error(f"Ingestion failed for tape '{tape_name}': {e}")
+            self.ingestion_tasks[tape_name] = {"status": "failed", "error": str(e)}
+            raise
+
+    def get_tape_status(self, tape_name: str) -> dict | None:
+        """Return ingestion status for a tape. None if tape is unknown."""
+        if tape_name in self.ingestion_tasks:
+            return self.ingestion_tasks[tape_name]
+        # Tape exists in ChromaDB but wasn't ingested this session
+        if tape_name in self.tape_toggle:
+            return {"status": "ready", "error": None}
+        return None
 
     def ingest_files(self, tape_name: str, file_dir: str) -> None:
         """Blocking ingestion from an upload temp dir — meant to be called via asyncio.to_thread."""
