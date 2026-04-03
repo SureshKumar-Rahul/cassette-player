@@ -1,8 +1,10 @@
 """Orchestrator bridging the FastAPI layer to the real RAG engine classes."""
 
+import io
 import logging
 import os
 import subprocess
+import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -127,9 +129,15 @@ class CassetteEngine:
             self.player = None
 
     def _init_synthesizer(self) -> None:
-        """Create a CassetteSynthesizer for the active provider/model."""
+        """Create a CassetteSynthesizer for the active provider/model.
+
+        The CLI synthesizer may call input() when a model isn't found.
+        We redirect stdin to prevent that from blocking the server.
+        """
         api_base = self._resolve_api_base(self.provider)
+        original_stdin = sys.stdin
         try:
+            sys.stdin = io.StringIO("")  # EOF any interactive prompts
             self.synthesizer = CassetteSynthesizer(
                 provider=self.provider,
                 model_name=self.model,
@@ -140,6 +148,8 @@ class CassetteEngine:
         except Exception as e:
             logger.error(f"Failed to init synthesizer: {e}")
             self.synthesizer = None
+        finally:
+            sys.stdin = original_stdin
 
     @staticmethod
     def _resolve_api_base(provider: str) -> str:
