@@ -194,6 +194,7 @@ export function CassetteEngineProvider({ children }) {
     },
   ])
   const [isInferring, setIsInferring] = useState(false)
+  const chatTruncated = chat.length >= MAX_CHAT_MESSAGES
 
   // Abort controller ref so we can cancel in-flight inference
   const abortRef = useRef(null)
@@ -276,6 +277,7 @@ export function CassetteEngineProvider({ children }) {
     status,
     tapes,
     chat,
+    chatTruncated,
     isInferring,
     togglingIds,
     ingestingTapes,

@@ -48,11 +48,8 @@ def init_db() -> None:
 
 
 def _run_migrations() -> None:
-    """Lightweight schema migrations for SQLite. Add new columns to existing tables."""
-    import sqlite3
-    db_path = settings.database_url.replace("sqlite:///", "")
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
+    """Lightweight schema migrations for SQLite via the existing engine connection."""
+    from sqlalchemy import text
 
     # Pattern: check if column exists, add if not.
     # Add new migrations here as the schema evolves.
@@ -60,14 +57,16 @@ def _run_migrations() -> None:
         # ("table_name", "column_name", "column_type DEFAULT default_value"),
     ]
 
-    for table, column, col_def in migrations:
-        cursor.execute(f"PRAGMA table_info({table})")
-        columns = [row[1] for row in cursor.fetchall()]
-        if column not in columns:
-            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+    if not migrations:
+        return
 
-    conn.commit()
-    conn.close()
+    with engine.connect() as conn:
+        for table, column, col_def in migrations:
+            result = conn.execute(text(f"PRAGMA table_info({table})"))
+            columns = [row[1] for row in result.fetchall()]
+            if column not in columns:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}"))
+        conn.commit()
 
 
 def get_session() -> Session:

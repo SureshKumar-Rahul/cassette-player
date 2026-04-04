@@ -363,8 +363,8 @@ async def switch_provider(request: ProviderSwitchRequest):
 
 
 @app.post("/api/ask", response_model=AskResponse)
-@limiter.limit("10/minute")
-async def ask(request: Request, body: AskRequest):
+@limiter.limit("30/minute")
+async def ask(request: Request, body: AskRequest):  # noqa: request required by slowapi
     history = None
     if body.chat_history:
         history = [{"role": e.role, "content": e.content} for e in body.chat_history]

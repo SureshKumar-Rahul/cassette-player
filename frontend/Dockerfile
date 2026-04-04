@@ -21,8 +21,7 @@ RUN rm /etc/nginx/conf.d/default.conf
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
 
-RUN chown -R appuser:appuser /var/cache/nginx /var/log/nginx /var/run && \
-    sed -i 's/listen\s*80/listen 8080/' /etc/nginx/conf.d/default.conf
+RUN chown -R appuser:appuser /var/cache/nginx /var/log/nginx /var/run
 
 USER appuser
 EXPOSE 8080

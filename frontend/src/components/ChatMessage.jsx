@@ -2,7 +2,17 @@ import { lazy, Suspense } from 'react'
 import { motion } from 'framer-motion'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import rehypeSanitize from 'rehype-sanitize'
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
+
+// Allow standard markdown HTML while blocking scripts and event handlers
+const sanitizeSchema = {
+  ...defaultSchema,
+  attributes: {
+    ...defaultSchema.attributes,
+    code: [...(defaultSchema.attributes?.code || []), 'className'],
+    span: [...(defaultSchema.attributes?.span || []), 'className', 'style'],
+  },
+}
 
 const CodeBlock = lazy(() => import('./CodeBlock'))
 
@@ -157,7 +167,7 @@ export default function ChatMessage({ role, content, timestamp, sourceTapes }) {
       >
         {isAI ? (
           <div className="text-sm text-on-surface/90">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]} components={markdownComponents}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, sanitizeSchema]]} components={markdownComponents}>
               {content}
             </ReactMarkdown>
           </div>
