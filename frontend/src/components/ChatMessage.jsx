@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { motion } from 'framer-motion'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import rehypeSanitize from 'rehype-sanitize'
 
 const CodeBlock = lazy(() => import('./CodeBlock'))
 
@@ -156,7 +157,7 @@ export default function ChatMessage({ role, content, timestamp, sourceTapes }) {
       >
         {isAI ? (
           <div className="text-sm text-on-surface/90">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]} components={markdownComponents}>
               {content}
             </ReactMarkdown>
           </div>

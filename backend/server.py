@@ -93,9 +93,12 @@ async def _shutdown(sig: signal.Signals, loop: asyncio.AbstractEventLoop):
 
 app = FastAPI(title="Cassette AI", version="0.3.0", lifespan=lifespan)
 
+_default_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+_cors_origins = os.environ.get("CORS_ORIGINS", "").split(",") if os.environ.get("CORS_ORIGINS") else _default_origins
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=_cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -168,6 +171,9 @@ async def create_tape(request: TapeCreateRequest):
     }
 
 
+MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB per file
+
+
 @app.post(
     "/api/tapes/{tape_id}/upload",
     response_model=IngestionStatusResponse,
@@ -182,6 +188,11 @@ async def upload_to_tape(tape_id: str, files: list[UploadFile]):
 
     for upload in files:
         content = await upload.read()
+        if len(content) > MAX_UPLOAD_SIZE:
+            raise HTTPException(
+                status_code=413,
+                detail={"code": "FILE_TOO_LARGE", "message": f"File '{upload.filename}' exceeds 50MB limit"},
+            )
         storage.save_upload(tape_id, upload.filename, content)
 
     upload_dir = str(storage.get_tape_dir(tape_id))

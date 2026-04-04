@@ -5,6 +5,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -90,6 +91,7 @@ class CassetteEngine:
 
         # Tape toggle state: tape_id -> bool (True = loaded for retrieval)
         self.tape_toggle: dict[str, bool] = {}
+        self._tape_lock = threading.Lock()
         # Discover existing tapes from ChromaDB
         self._discover_tapes()
 
@@ -218,13 +220,15 @@ class CassetteEngine:
         return tapes
 
     def toggle_tape(self, tape_id: str) -> dict | None:
-        if tape_id not in self.tape_toggle:
-            return None
-        self.tape_toggle[tape_id] = not self.tape_toggle[tape_id]
-        return {"id": tape_id, "is_loaded": self.tape_toggle[tape_id]}
+        with self._tape_lock:
+            if tape_id not in self.tape_toggle:
+                return None
+            self.tape_toggle[tape_id] = not self.tape_toggle[tape_id]
+            return {"id": tape_id, "is_loaded": self.tape_toggle[tape_id]}
 
     def get_loaded_tape_ids(self) -> list[str]:
-        return [tid for tid, loaded in self.tape_toggle.items() if loaded]
+        with self._tape_lock:
+            return [tid for tid, loaded in self.tape_toggle.items() if loaded]
 
     # ── Provider management ──
 
@@ -283,7 +287,8 @@ class CassetteEngine:
                 storage_dir=self.cassette_dir,
                 synthesizer=self.synthesizer,
             )
-            self.tape_toggle[tape_name] = True
+            with self._tape_lock:
+                self.tape_toggle[tape_name] = True
             self._init_player()
             update_task_status(tape_name, "ready")
         except Exception as e:
@@ -306,8 +311,9 @@ class CassetteEngine:
 
     def delete_tape(self, tape_name: str) -> bool:
         """Delete all data for a tape from ChromaDB and remove it from the toggle state."""
-        if tape_name not in self.tape_toggle:
-            return False
+        with self._tape_lock:
+            if tape_name not in self.tape_toggle:
+                return False
 
         try:
             client = chromadb.PersistentClient(path=str(self.cassette_dir))
@@ -322,7 +328,8 @@ class CassetteEngine:
                 except Exception:
                     pass
 
-            self.tape_toggle.pop(tape_name, None)
+            with self._tape_lock:
+                self.tape_toggle.pop(tape_name, None)
             self._init_player()
             logger.info(f"Tape '{tape_name}' deleted successfully.")
             return True

@@ -1,5 +1,5 @@
 import os
-import getpass
+import sys
 import logging
 from typing import List, Optional, Dict
 from dotenv import load_dotenv, set_key
@@ -51,11 +51,15 @@ class CassetteSynthesizer:
         return api_key
 
     def _secure_setup(self, key_name: str) -> str:
-        """Guide the user through secure first-time key setup."""
+        """Guide the user through secure first-time key setup (CLI only)."""
+        if not sys.stdin.isatty():
+            raise ValueError(f"No {key_name} found. Set it via environment variable, .env, or ~/.config/cassette-ai/config.")
+
+        import getpass
         print(f"\n[!] Cassette AI: Setup Required for {self.provider.capitalize()}")
         print(f"    No {key_name} found in Environment, .env, or ~/.config/cassette-ai/config")
         print("    [Privacy Note]: Your local data will be sent to the cloud provider.\n")
-        
+
         key = getpass.getpass(f"Enter your {key_name} (hidden): ").strip()
         if not key:
             raise ValueError(f"An API key is required to use {self.provider}.")
@@ -83,38 +87,26 @@ class CassetteSynthesizer:
                 model_exists = any(m == self.model_name or m.startswith(f"{self.model_name}:") for m in available_models)
                 
                 if not model_exists:
-                    print(f"\n[!] Local model '{self.model_name}' is not installed in Ollama.")
-                    if available_models:
+                    if not sys.stdin.isatty():
+                        # Server mode: log error, don't prompt
+                        logger.error(f"Ollama model '{self.model_name}' not installed. Available: {available_models}. Use Settings UI to switch provider.")
+                        self.client = None
+                    elif available_models:
+                        print(f"\n[!] Local model '{self.model_name}' is not installed in Ollama.")
                         print("Installed Ollama models:")
                         for idx, m in enumerate(available_models, 1):
                             print(f"  {idx}. {m}")
-                        print(f"  {len(available_models) + 1}. Switch to a Cloud Provider (OpenAI, Gemini, Anthropic)")
                         print("  0. Exit")
-                        
-                        choice = input("\nSelect an option to fallback: ").strip()
-                        if choice.isdigit():
-                            choice_idx = int(choice)
-                            if 1 <= choice_idx <= len(available_models):
-                                self.model_name = available_models[choice_idx - 1]
-                                logger.info(f"Dynamically switched to available local model: {self.model_name}")
-                            elif choice_idx == len(available_models) + 1:
-                                print("\n[i] To use a cloud provider, restart the app with:")
-                                print("    cassette --play --provider <provider_name>")
-                                print("    (e.g., --provider openai, --provider gemini, --provider anthropic)")
-                                print("\n[i] API Keys:")
-                                print("    Cassette AI will automatically prompt you for your API key (e.g., OPENAI_API_KEY) and securely save it to ~/.config/cassette-ai/config if it's not already set in your environment or .env file.")
-                                self.client = None
-                            else:
-                                self.client = None
+
+                        choice = input("\nSelect a model: ").strip()
+                        if choice.isdigit() and 1 <= int(choice) <= len(available_models):
+                            self.model_name = available_models[int(choice) - 1]
+                            logger.info(f"Switched to local model: {self.model_name}")
                         else:
                             self.client = None
                     else:
-                        logger.error(f"Local model '{self.model_name}' is not installed, and no other local models were found.")
-                        print("Run: `ollama run llama3` (or your preferred model) in another terminal.")
-                        print("\nAlternatively, switch to a cloud provider by restarting with:")
-                        print("cassette --play --provider openai (or gemini/anthropic)")
-                        print("The app will securely prompt you for your API key if it's not configured.")
-                        self.client = None # Prevent crashing during synthesis
+                        logger.error(f"Ollama model '{self.model_name}' not installed and no alternatives found.")
+                        self.client = None
             except APIConnectionError as e:
                 logger.warning(f"Could not connect to local Ollama at {self.api_base}. Ensure the daemon is running. Details: {e}")
                 self.client = None
@@ -267,7 +259,7 @@ If unsure, default to SPECIFIC."""
 {context_text}
 ==== RETRIEVED CONTEXT END ====
 
-Question: {query}
+Question: {json.dumps(query)}
 
 Cite sources using [1], [2], etc. after each claim.
 """
