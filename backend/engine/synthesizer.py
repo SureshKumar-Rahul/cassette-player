@@ -282,9 +282,37 @@ Cite sources using [1], [2], etc. after each claim.
 
         expanded = re.sub(r'\[(\d+)\]', _replace, expanded)
 
-        # Also catch natural language citations and replace them
-        # e.g. "source 1" "from context 1" "according to [1]"
-        # (already handled above for bracket form)
+        # Catch malformed citations where the model wrote its own [Source: ... | Page: N]
+        # with wrong page numbers. Replace them with the correct citation by matching filename.
+        source_to_citation = {}
+        for citation in citation_map.values():
+            # Extract filename from "[Source: file.pdf | Page: N]"
+            m = re.match(r'\[Source:\s*(.+?)\s*\|', citation)
+            if m:
+                source_to_citation[m.group(1).lower()] = citation
+
+        def _fix_malformed(match):
+            filename = match.group(1).strip().lower()
+            if filename in source_to_citation:
+                found_refs.add(-1)  # mark that we found at least one citation
+                return source_to_citation[filename]
+            return match.group(0)
+
+        expanded = re.sub(
+            r'\[Source:\s*(.+?)\s*\|\s*Page:\s*\d+\]',
+            _fix_malformed,
+            expanded,
+        )
+
+        # Also catch plain-text citations like "from ML_text_RAG.pdf on page 1"
+        for filename, citation in source_to_citation.items():
+            pattern = re.compile(
+                rf'(?:from|source|in|see)\s+{re.escape(filename)}\s+(?:on\s+)?page\s+\d+',
+                re.IGNORECASE,
+            )
+            if pattern.search(expanded):
+                expanded = pattern.sub(citation, expanded)
+                found_refs.add(-1)
 
         # Fallback: if zero citations were expanded, append a sources footer
         if not found_refs and citation_map:
