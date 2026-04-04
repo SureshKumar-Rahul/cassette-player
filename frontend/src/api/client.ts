@@ -1,5 +1,3 @@
-import axios from 'axios'
-import type { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse } from 'axios'
 import type {
   SystemStatus,
   TapeModule,
@@ -11,17 +9,81 @@ import type {
   AskResponse,
 } from '../types/api'
 
-// ─── Axios Instance ───
+// ─── Fetch Wrapper ───
 
-const client: AxiosInstance = axios.create({
-  baseURL: '/api',
-  timeout: 30_000,
-  headers: { 'Content-Type': 'application/json' },
-})
+const BASE_URL = '/api'
+const DEFAULT_TIMEOUT = 30_000
+
+class ApiError extends Error {
+  status: number
+  statusText: string
+  body: unknown
+
+  constructor(status: number, statusText: string, body: unknown) {
+    super(`API error ${status}: ${statusText}`)
+    this.name = 'ApiError'
+    this.status = status
+    this.statusText = statusText
+    this.body = body
+  }
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT)
+
+  try {
+    const response = await fetch(`${BASE_URL}${path}`, {
+      ...options,
+      signal: controller.signal,
+    })
+
+    if (!response.ok) {
+      let body: unknown
+      try {
+        body = await response.json()
+      } catch {
+        body = await response.text()
+      }
+      throw new ApiError(response.status, response.statusText, body)
+    }
+
+    // 204 No Content or empty body
+    const text = await response.text()
+    if (!text) return undefined as T
+
+    return JSON.parse(text) as T
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
+function get<T>(path: string): Promise<T> {
+  return request<T>(path)
+}
+
+function post<T>(path: string, body?: unknown): Promise<T> {
+  // FormData: let the browser set Content-Type with the correct boundary
+  if (body instanceof FormData) {
+    return request<T>(path, {
+      method: 'POST',
+      body,
+    })
+  }
+
+  return request<T>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+}
 
 // ─── Mock Layer ───
 // Intercepts all /api/* requests and returns typed fake data.
-// Remove this interceptor (or set USE_MOCKS=false) once the FastAPI server is live.
+// Set USE_MOCKS=true to enable during development without a backend.
 
 const USE_MOCKS = false
 
@@ -47,22 +109,22 @@ function delay(ms: number): Promise<void> {
 
 interface MockRoute {
   match: (method: string, url: string) => boolean
-  handle: (config: InternalAxiosRequestConfig) => Promise<unknown>
+  handle: (method: string, url: string, body?: unknown) => Promise<unknown>
 }
 
 const mockRoutes: MockRoute[] = [
-  // GET /api/status
+  // GET /status
   {
-    match: (method, url) => method === 'get' && url === '/status',
+    match: (method, url) => method === 'GET' && url === '/status',
     handle: async () => {
       await delay(randomDelay())
       return { status: 'Active', hardware: 'RTX 4090' }
     },
   },
 
-  // GET /api/tapes
+  // GET /tapes
   {
-    match: (method, url) => method === 'get' && url === '/tapes',
+    match: (method, url) => method === 'GET' && url === '/tapes',
     handle: async () => {
       await delay(randomDelay())
       return MOCK_TAPES.map((t) => ({
@@ -72,15 +134,15 @@ const mockRoutes: MockRoute[] = [
     },
   },
 
-  // POST /api/tapes/:name/toggle
+  // POST /tapes/:name/toggle
   {
-    match: (method, url) => method === 'post' && /^\/tapes\/[^/]+\/toggle$/.test(url),
-    handle: async (config) => {
+    match: (method, url) => method === 'POST' && /^\/tapes\/[^/]+\/toggle$/.test(url),
+    handle: async (_method, url) => {
       await delay(randomDelay())
-      const tapeId = config.url!.split('/')[2]
+      const tapeId = url.split('/')[2]
       const current = mockTapeState.get(tapeId)
       if (current === undefined) {
-        throw { response: { status: 404, data: { code: 'TAPE_NOT_FOUND', message: `Tape "${tapeId}" not found` } } }
+        throw new ApiError(404, 'Not Found', { code: 'TAPE_NOT_FOUND', message: `Tape "${tapeId}" not found` })
       }
       const newState = !current
       mockTapeState.set(tapeId, newState)
@@ -88,13 +150,13 @@ const mockRoutes: MockRoute[] = [
     },
   },
 
-  // POST /api/ask
+  // POST /ask
   {
-    match: (method, url) => method === 'post' && url === '/ask',
-    handle: async (config) => {
+    match: (method, url) => method === 'POST' && url === '/ask',
+    handle: async (_method, _url, body) => {
       await delay(800 + Math.random() * 1200) // 800–2000ms for "inference"
-      const body: AskRequest = typeof config.data === 'string' ? JSON.parse(config.data) : config.data
-      const query = body.query || ''
+      const request = body as AskRequest
+      const query = request?.query || ''
       const loadedTapes = [...mockTapeState.entries()]
         .filter(([, loaded]) => loaded)
         .map(([id]) => id)
@@ -111,85 +173,76 @@ const mockRoutes: MockRoute[] = [
   },
 ]
 
-if (USE_MOCKS) {
-  // Request interceptor: match mock routes and short-circuit with an adapter
-  client.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
-    const method = (config.method || 'get').toLowerCase()
-    const url = config.url || ''
+// When mocks are enabled, override get/post to intercept matching routes
+const _originalGet = get
+const _originalPost = post
 
-    for (const route of mockRoutes) {
-      if (route.match(method, url)) {
-        // Hijack the adapter to return mock data without hitting the network
-        config.adapter = async () => {
-          const data = await route.handle(config)
-          return {
-            data,
-            status: 200,
-            statusText: 'OK',
-            headers: {},
-            config,
-          } as AxiosResponse
-        }
-        return config
-      }
+function mockGet<T>(path: string): Promise<T> {
+  for (const route of mockRoutes) {
+    if (route.match('GET', path)) {
+      return route.handle('GET', path) as Promise<T>
     }
+  }
+  return _originalGet<T>(path)
+}
 
-    return config
-  })
+function mockPost<T>(path: string, body?: unknown): Promise<T> {
+  for (const route of mockRoutes) {
+    if (route.match('POST', path)) {
+      return route.handle('POST', path, body) as Promise<T>
+    }
+  }
+  return _originalPost<T>(path, body)
+}
+
+const api = {
+  get: USE_MOCKS ? mockGet : get,
+  post: USE_MOCKS ? mockPost : post,
 }
 
 // ─── Typed API Functions ───
 
 export async function fetchStatus(): Promise<SystemStatus> {
-  const { data } = await client.get<Omit<SystemStatus, 'isOnline'>>('/status')
+  const data = await api.get<Omit<SystemStatus, 'isOnline'>>('/status')
   return { ...data, isOnline: true }
 }
 
 export async function fetchTapes(): Promise<TapeModule[]> {
-  const { data } = await client.get<TapeModule[]>('/tapes')
-  return data
+  return api.get<TapeModule[]>('/tapes')
 }
 
 export async function toggleTape(tapeId: string): Promise<TapeToggleResponse> {
-  const { data } = await client.post<TapeToggleResponse>(`/tapes/${tapeId}/toggle`)
-  return data
+  return api.post<TapeToggleResponse>(`/tapes/${tapeId}/toggle`)
 }
 
 export async function fetchTapeStatus(tapeId: string): Promise<TapeStatus> {
-  const { data } = await client.get<TapeStatus>(`/tapes/${tapeId}/status`)
-  return data
+  return api.get<TapeStatus>(`/tapes/${tapeId}/status`)
 }
 
 export async function fetchProviders(): Promise<ProviderList> {
-  const { data } = await client.get<ProviderList>('/providers')
-  return data
+  return api.get<ProviderList>('/providers')
 }
 
 export async function switchProvider(provider: string, model?: string): Promise<{ provider: string; model: string }> {
-  const { data } = await client.post('/providers', { provider, model })
-  return data
+  return api.post('/providers', { provider, model })
 }
 
 export async function uploadToTape(tapeName: string, files: File[]): Promise<void> {
   const form = new FormData()
   files.forEach((f) => form.append('files', f))
-  await client.post(`/tapes/${tapeName}/upload`, form, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  })
+  // Use post() directly — FormData body triggers the no-Content-Type path,
+  // letting the browser set the correct multipart boundary automatically.
+  await post(`/tapes/${tapeName}/upload`, form)
 }
 
 export async function triggerEvaluation(tapeId: string): Promise<void> {
-  await client.post(`/tapes/${tapeId}/evaluate`)
+  await api.post(`/tapes/${tapeId}/evaluate`)
 }
 
 export async function fetchEvaluation(tapeId: string): Promise<TapeEvaluation> {
-  const { data } = await client.get<TapeEvaluation>(`/tapes/${tapeId}/evaluation`)
-  return data
+  return api.get<TapeEvaluation>(`/tapes/${tapeId}/evaluation`)
 }
 
 export async function askQuestion(request: AskRequest): Promise<AskResponse> {
-  const { data } = await client.post<AskResponse>('/ask', request)
-  return data
+  return api.post<AskResponse>('/ask', request)
 }
-
-export default client
