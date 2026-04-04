@@ -37,6 +37,7 @@ const DEFAULT_SEARCH_CONFIG = {
   useHyde: false,
   useReranker: true,
   maxTokens: 8192,
+  temperature: 0.1,
 }
 
 export function CassetteEngineProvider({ children }) {

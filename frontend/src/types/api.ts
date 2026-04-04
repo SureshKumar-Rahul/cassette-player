@@ -75,6 +75,7 @@ export interface SearchConfig {
   useHyde: boolean
   useReranker: boolean
   maxTokens: number
+  temperature: number
 }
 
 export interface AskResponse {

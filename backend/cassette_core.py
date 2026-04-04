@@ -512,6 +512,7 @@ class CassetteEngine:
         use_hyde: bool = False,
         use_reranker: bool = True,
         max_tokens: int = 8192,
+        temperature: float = 0.1,
     ) -> dict:
         """Full RAG: rewrite → HyDE → classify → retrieve → generate."""
         if self.synthesizer is None or self.synthesizer.client is None:
@@ -576,6 +577,7 @@ class CassetteEngine:
             results,
             chat_history=history_dicts,
             max_tokens=max_tokens,
+            temperature=temperature,
         )
 
         source_tapes = list({r.get("tape", "unknown") for r in results})

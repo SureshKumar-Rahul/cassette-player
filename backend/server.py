@@ -115,6 +115,16 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    import time
+    start = time.perf_counter()
+    response = await call_next(request)
+    elapsed = (time.perf_counter() - start) * 1000
+    logger.info(f"{request.method} {request.url.path} → {response.status_code} ({elapsed:.0f}ms)")
+    return response
+
+
 # ── System ──
 
 
@@ -379,5 +389,6 @@ async def ask(request: Request, body: AskRequest):  # noqa: request required by 
         use_hyde=body.use_hyde,
         use_reranker=body.use_reranker,
         max_tokens=body.max_tokens,
+        temperature=body.temperature,
     )
     return result

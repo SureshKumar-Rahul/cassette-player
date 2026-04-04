@@ -17,9 +17,6 @@ export default function InputArea({ disabled = false }) {
   return (
     <div className="absolute bottom-0 left-0 right-0 p-4 md:p-8 bg-gradient-to-t from-onyx via-onyx/95 to-transparent z-20">
       <div className="max-w-4xl mx-auto flex items-center gap-2 md:gap-4 bg-surface-container-lowest p-1.5 md:p-2 rounded-full border border-white/5 shadow-[0_-10px_40px_rgba(0,0,0,0.4)] focus-within:shadow-[0_0_20px_rgba(0,255,255,0.3)] focus-within:ring-1 focus-within:ring-primary/50 transition-all duration-300 ease-in-out">
-        <button className="w-10 h-10 md:w-12 md:h-12 flex items-center justify-center text-on-surface-variant hover:text-primary transition-all duration-300 ease-in-out">
-          <span className="material-symbols-outlined">attach_file</span>
-        </button>
         <input
           className="flex-1 bg-transparent border-none focus:ring-0 focus:outline-none text-sm font-body placeholder-on-surface-variant/40 transition-all duration-300"
           onChange={(e) => setInputValue(e.target.value)}

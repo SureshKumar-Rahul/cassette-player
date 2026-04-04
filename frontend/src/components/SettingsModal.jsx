@@ -266,6 +266,14 @@ export default function SettingsModal({ isOpen, onClose, onSaved }) {
                       max={32768}
                       step={1024}
                     />
+                    <NumericInput
+                      label="Temperature"
+                      value={localConfig.temperature}
+                      onChange={(v) => setLocalConfig((c) => ({ ...c, temperature: Math.max(0, Math.min(2, v)) }))}
+                      min={0}
+                      max={2}
+                      step={0.1}
+                    />
                   </div>
                 </div>
               </>

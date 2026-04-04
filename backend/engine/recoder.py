@@ -276,7 +276,7 @@ class CassetteRecorder:
             with concurrent.futures.ProcessPoolExecutor(
                 max_workers=workers,
                 mp_context=multiprocessing.get_context("spawn"),
-                max_tasks_per_child=1
+                max_tasks_per_child=5
             ) as executor:
                 future_to_file = {
                     executor.submit(self._process_file, file_name, file_path, tape_name): (file_name, file_hash)

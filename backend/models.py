@@ -54,6 +54,7 @@ class AskRequest(CamelModel):
     omni_mode: bool = False
     top_k: int = 5
     use_hyde: bool = False
+    temperature: float = 0.1
     use_reranker: bool = True
     max_tokens: int = 8192
 

@@ -299,14 +299,15 @@ Cite sources using [1], [2], etc. after each claim.
         return expanded
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10), retry=retry_if_exception_type((APIConnectionError, RateLimitError, AnthropicAPIConnectionError, AnthropicRateLimitError)))
-    def _execute_generation(self, sys_prompt_text: str, prompt_text: str) -> str:
+    def _execute_generation(self, sys_prompt_text: str, prompt_text: str, temperature: float = 0.1) -> str:
         """Executes the actual generation call with retry logic."""
         if self.provider == "anthropic":
             response = self.client.messages.create(
                 model=self.model_name,
                 max_tokens=1024,
                 system=sys_prompt_text,
-                messages=[{"role": "user", "content": prompt_text}]
+                messages=[{"role": "user", "content": prompt_text}],
+                temperature=temperature,
             )
             return response.content[0].text.strip()
 
@@ -317,7 +318,7 @@ Cite sources using [1], [2], etc. after each claim.
                     {"role": "system", "content": sys_prompt_text},
                     {"role": "user", "content": prompt_text},
                 ],
-                temperature=0.1,
+                temperature=temperature,
             )
             return response.choices[0].message.content.strip()
 
@@ -407,7 +408,7 @@ Cite sources using [1], [2], etc. after each claim.
             return ""
 
 
-    def generate_answer(self, query: str, context_chunks: List[dict], chat_history: Optional[List[Dict[str, str]]] = None, max_tokens: int = 8192) -> str:
+    def generate_answer(self, query: str, context_chunks: List[dict], chat_history: Optional[List[Dict[str, str]]] = None, max_tokens: int = 8192, temperature: float = 0.1) -> str:
         """
         Generates a response using the Universal API or Anthropic.
         Dynamically truncates context windows using a 15% heuristic safety buffer.
@@ -484,7 +485,7 @@ RULES:
 
         # Execute Generation via the specific provider
         try:
-            raw_answer = self._execute_generation(sys_prompt_text, prompt_text)
+            raw_answer = self._execute_generation(sys_prompt_text, prompt_text, temperature=temperature)
             return self._post_process_citations(raw_answer, citation_map)
         except (APIConnectionError, AnthropicAPIConnectionError) as e:
             logger.error(f"Connection Error during {self.provider.capitalize()} synthesis: {str(e)}")

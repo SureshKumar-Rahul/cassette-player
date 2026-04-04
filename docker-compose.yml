@@ -18,7 +18,8 @@ services:
       - ~/.config/cassette-ai:/home/appuser/.config/cassette-ai:ro
     environment:
       - DATABASE_URL=sqlite:///./cassette.db
-      - OLLAMA_URL=http://host.docker.internal:11434/v1
+      # Override with OLLAMA_URL env var on host if host.docker.internal doesn't resolve (some Linux setups)
+      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434/v1}
       - UPLOAD_DIR=data/uploads
       - PYTHONUNBUFFERED=1
       - TRANSFORMERS_CACHE=/app/.cache/huggingface
