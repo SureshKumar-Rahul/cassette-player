@@ -81,6 +81,10 @@ function post<T>(path: string, body?: unknown): Promise<T> {
   })
 }
 
+function del<T>(path: string): Promise<T> {
+  return request<T>(path, { method: 'DELETE' })
+}
+
 // ─── Mock Layer ───
 // Intercepts all /api/* requests and returns typed fake data.
 // Set USE_MOCKS=true to enable during development without a backend.
@@ -204,7 +208,7 @@ const api = {
 
 export async function fetchStatus(): Promise<SystemStatus> {
   const data = await api.get<Omit<SystemStatus, 'isOnline'>>('/status')
-  return { ...data, isOnline: true }
+  return { ...data, isOnline: true, needsSetup: data.needsSetup ?? false }
 }
 
 export async function fetchTapes(): Promise<TapeModule[]> {
@@ -245,4 +249,14 @@ export async function fetchEvaluation(tapeId: string): Promise<TapeEvaluation> {
 
 export async function askQuestion(request: AskRequest): Promise<AskResponse> {
   return api.post<AskResponse>('/ask', request)
+}
+
+export async function deleteTape(tapeId: string): Promise<void> {
+  await del(`/tapes/${tapeId}`)
+}
+
+export async function reingestTape(tapeName: string, files: File[]): Promise<void> {
+  const form = new FormData()
+  files.forEach((f) => form.append('files', f))
+  await post(`/tapes/${tapeName}/reingest`, form)
 }

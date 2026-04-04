@@ -11,6 +11,12 @@ export interface SystemStatus {
   hardware: string
   /** Derived client-side from a successful fetch — not sent by server */
   isOnline: boolean
+  /** True when no LLM provider is configured — triggers onboarding */
+  needsSetup: boolean
+  /** Active LLM provider name, null if not configured */
+  provider: string | null
+  /** Active model name, null if not configured */
+  model: string | null
 }
 
 // ─── Memory / Tapes ───

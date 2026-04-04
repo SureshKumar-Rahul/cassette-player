@@ -32,7 +32,7 @@ class CassetteRecorder:
             chunk_overlap=chunk_overlap
         )
         self.child_splitter = MarkdownTextSplitter(
-            chunk_size=int(chunk_size / 4), 
+            chunk_size=int(chunk_size * 0.4),
             chunk_overlap=int(chunk_overlap / 2)
         )
         

@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { triggerEvaluation, fetchEvaluation } from '../api/client'
 import { useToast } from '../hooks/useToast'
+import { useCassetteEngine } from '../hooks/useCassetteEngine'
 import DiagnosticsCard from './DiagnosticsCard'
+
+const ACCEPTED = '.txt,.pdf,.md'
 
 export default function MemoryCard({ id, title, subtext, isLoaded, isToggling, onToggle }) {
   const toast = useToast()
+  const { actions } = useCassetteEngine()
   const disabled = isToggling
+  const reingestInputRef = useRef(null)
 
   const [evaluation, setEvaluation] = useState(null)
   const [evalRunning, setEvalRunning] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   // Fetch existing evaluation on mount if loaded
   useEffect(() => {
@@ -51,6 +57,31 @@ export default function MemoryCard({ id, title, subtext, isLoaded, isToggling, o
       }
     },
     [id, toast],
+  )
+
+  const handleDelete = useCallback(
+    async (e) => {
+      e.stopPropagation()
+      if (!confirmDelete) {
+        setConfirmDelete(true)
+        setTimeout(() => setConfirmDelete(false), 3000)
+        return
+      }
+      setConfirmDelete(false)
+      await actions.deleteTape(id)
+    },
+    [id, confirmDelete, actions],
+  )
+
+  const handleReingest = useCallback(
+    async (e) => {
+      e.stopPropagation()
+      const files = Array.from(e.target.files || [])
+      e.target.value = ''
+      if (files.length === 0) return
+      await actions.reingestTape(id, files)
+    },
+    [id, actions],
   )
 
   return (
@@ -149,15 +180,47 @@ export default function MemoryCard({ id, title, subtext, isLoaded, isToggling, o
           }`}
         />
 
-        {/* Run Diagnostics button — only when loaded */}
-        {isLoaded && !evalRunning && (
-          <button
-            onClick={handleEvaluate}
-            className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-dashed border-secondary/20 text-secondary/50 hover:border-secondary/40 hover:text-secondary/80 hover:bg-secondary/5 transition-all duration-200 text-[9px] font-headline uppercase tracking-widest"
-          >
-            <span className="material-symbols-outlined text-[14px]">science</span>
-            Run Diagnostics
-          </button>
+        {/* Action buttons — only when loaded */}
+        {isLoaded && (
+          <div className="flex flex-col gap-1.5">
+            {!evalRunning && (
+              <button
+                onClick={handleEvaluate}
+                className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-dashed border-secondary/20 text-secondary/50 hover:border-secondary/40 hover:text-secondary/80 hover:bg-secondary/5 transition-all duration-200 text-[9px] font-headline uppercase tracking-widest"
+              >
+                <span className="material-symbols-outlined text-[14px]">science</span>
+                Run Diagnostics
+              </button>
+            )}
+            <div className="flex gap-1.5">
+              <button
+                onClick={(e) => { e.stopPropagation(); reingestInputRef.current?.click() }}
+                className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg border border-dashed border-primary/20 text-primary/50 hover:border-primary/40 hover:text-primary/80 hover:bg-primary/5 transition-all duration-200 text-[9px] font-headline uppercase tracking-widest"
+              >
+                <span className="material-symbols-outlined text-[14px]">refresh</span>
+                Re-ingest
+              </button>
+              <button
+                onClick={handleDelete}
+                className={`flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg border border-dashed transition-all duration-200 text-[9px] font-headline uppercase tracking-widest ${
+                  confirmDelete
+                    ? 'border-red-500/60 text-red-400 bg-red-500/10'
+                    : 'border-red-500/20 text-red-500/50 hover:border-red-500/40 hover:text-red-400 hover:bg-red-500/5'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">delete</span>
+                {confirmDelete ? 'Confirm?' : 'Delete'}
+              </button>
+            </div>
+            <input
+              ref={reingestInputRef}
+              type="file"
+              accept={ACCEPTED}
+              multiple
+              onChange={handleReingest}
+              className="hidden"
+            />
+          </div>
         )}
       </div>
 

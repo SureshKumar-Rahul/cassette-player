@@ -3,7 +3,7 @@ import { useCassetteEngine } from '../hooks/useCassetteEngine'
 import MemoryCard from './MemoryCard'
 
 export default function Sidebar({ isOpen, onClose, onCreateTape }) {
-  const { tapes, togglingIds, searchConfig, actions } = useCassetteEngine()
+  const { tapes, togglingIds, ingestingTapes, searchConfig, actions } = useCassetteEngine()
   const omniActive = searchConfig.omniMode
 
   return (
@@ -85,6 +85,39 @@ export default function Sidebar({ isOpen, onClose, onCreateTape }) {
               onToggle={actions.toggleModule}
             />
           ))}
+
+          {/* Ingesting tape placeholders */}
+          {ingestingTapes
+            .filter((name) => !tapes.some((t) => t.id === name))
+            .map((name) => (
+              <div
+                key={`ingesting-${name}`}
+                className="p-4 rounded-2xl border border-secondary/20 bg-surface-container-low animate-pulse flex flex-col gap-3"
+              >
+                <div className="flex justify-between items-start">
+                  <div className="flex flex-col">
+                    <span className="font-headline font-bold text-[12px] tracking-wider uppercase text-secondary/70">
+                      {name.replace(/-/g, ' ')}
+                    </span>
+                    <span className="text-[10px] text-on-surface-variant/40">
+                      Ingesting...
+                    </span>
+                  </div>
+                  <div className="w-4 h-4 border-2 border-secondary/30 border-t-secondary rounded-full animate-spin" />
+                </div>
+                <div className="flex justify-between px-2">
+                  <div className="cassette-reel w-8 h-8 rounded-full flex items-center justify-center animate-spin">
+                    <div className="w-1 h-1 bg-white/10 rounded-full" />
+                  </div>
+                  <div className="cassette-reel w-8 h-8 rounded-full flex items-center justify-center animate-spin">
+                    <div className="w-1 h-1 bg-white/10 rounded-full" />
+                  </div>
+                </div>
+                <div className="h-1 w-full rounded-full bg-secondary/30 overflow-hidden">
+                  <div className="h-full w-1/3 bg-secondary rounded-full animate-[shimmer_1.5s_ease-in-out_infinite]" />
+                </div>
+              </div>
+            ))}
         </nav>
 
         {/* Create tape button */}

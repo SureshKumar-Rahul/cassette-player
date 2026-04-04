@@ -111,26 +111,21 @@ class CassettePlayer:
             )
 
             # Step 2: Intelligent Routing
-            # If the user specifically asks about the "tape", "all", or the master summary distance is incredibly close, use it.
-            # Otherwise, if they ask about "this document" or a specific topic, the individual document summary will have a much better distance score.
+            # Use the master tape summary ONLY when the user explicitly asks for it.
+            # Otherwise, return individual document summaries so all topics are covered.
             use_master = False
             if tape_summary_results.get('documents') and tape_summary_results['documents'][0]:
-                master_dist = tape_summary_results['distances'][0][0] if tape_summary_results.get('distances') else 999.0
-                best_doc_dist = doc_summary_results['distances'][0][0] if doc_summary_results.get('distances') and doc_summary_results['distances'][0] else 999.0
-                
-                # Check for explicit global keywords in the rewritten query
-                global_keywords = ["all documents", "the tape", "entire collection", "master summary"]
-                if any(kw in query.lower() for kw in global_keywords) or (master_dist < best_doc_dist):
+                global_keywords = ["all documents", "the tape", "entire collection", "master summary", "everything"]
+                if any(kw in query.lower() for kw in global_keywords):
                     use_master = True
 
             if use_master:
-                logger.info("✔ Master Tape Summary selected based on query context.")
+                logger.info("✔ Master Tape Summary selected based on explicit global keywords.")
                 docs.extend(tape_summary_results['documents'][0])
                 metas.extend(tape_summary_results['metadatas'][0])
-                # We need to set summary_results to tape_summary_results so the distance parsing later works
-                summary_results = tape_summary_results 
+                summary_results = tape_summary_results
             elif doc_summary_results.get('documents') and doc_summary_results['documents'][0]:
-                logger.debug("Specific document summary request detected. Fetching individual summaries...")
+                logger.debug(f"Returning {len(doc_summary_results['documents'][0])} individual document summaries.")
                 docs.extend(doc_summary_results['documents'][0])
                 metas.extend(doc_summary_results['metadatas'][0])
                 summary_results = doc_summary_results
@@ -201,19 +196,25 @@ class CassettePlayer:
         # Stage 2: Re-Rank Deep or Fast Return
         scored_chunks = []
         if self.use_reranker and self.reranker is not None:
-            cross_inp = [[query, doc] for doc in docs]
+            # Resolve child -> parent BEFORE re-ranking so the cross-encoder
+            # scores the same text the LLM will actually receive.
+            resolved = []
+            for doc, meta in zip(docs, metas):
+                parent_id = meta.get("parent_id")
+                final_text = parent_texts_map.get(parent_id, doc) if parent_id else doc
+                resolved.append((final_text, meta))
+
+            cross_inp = [[query, text] for text, _ in resolved]
             scores = self.reranker.predict(cross_inp)
-            
+
             # Explicitly free memory, crucial for Apple Silicon (MPS) to prevent RAM ballooning
             import torch
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
             elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
                 torch.mps.empty_cache()
-            
-            for doc, meta, score in zip(docs, metas, scores):
-                parent_id = meta.get("parent_id")
-                final_text = parent_texts_map.get(parent_id, doc) if parent_id else doc
+
+            for (final_text, meta), score in zip(resolved, scores):
                 scored_chunks.append({
                     "text": final_text,
                     "source": meta.get("source", "Unknown"),

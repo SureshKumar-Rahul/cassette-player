@@ -19,6 +19,9 @@ class CamelModel(BaseModel):
 class SystemStatusResponse(CamelModel):
     status: str
     hardware: str
+    needs_setup: bool = False
+    provider: str | None = None
+    model: str | None = None
 
 
 # ─── Memory / Tapes ───

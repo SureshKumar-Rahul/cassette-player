@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { fetchStatus, fetchTapes, toggleTape, askQuestion, fetchTapeStatus } from '../api/client'
+import { fetchStatus, fetchTapes, toggleTape, askQuestion, fetchTapeStatus, deleteTape as deleteTapeApi, reingestTape as reingestTapeApi } from '../api/client'
 import { useToast } from './useToast'
 
 /**
@@ -97,6 +97,35 @@ export function CassetteEngineProvider({ children }) {
     [togglingIds, toast],
   )
 
+  const deleteTape = useCallback(
+    async (tapeId) => {
+      // Optimistic: remove from UI immediately
+      setTapes((prev) => prev.filter((t) => t.id !== tapeId))
+      try {
+        await deleteTapeApi(tapeId)
+        toast.success(`${tapeId} deleted`)
+      } catch {
+        toast.error(`Failed to delete ${tapeId}`)
+        // Rollback: re-fetch the real state
+        refreshTapes(true)
+      }
+    },
+    [toast, refreshTapes],
+  )
+
+  const reingestTape = useCallback(
+    async (tapeId, files) => {
+      try {
+        await reingestTapeApi(tapeId, files)
+        toast.success(`Re-ingesting "${tapeId}" in background`)
+        startIngestionPolling(tapeId)
+      } catch {
+        toast.error(`Failed to re-ingest ${tapeId}`)
+      }
+    },
+    [toast],
+  )
+
   // ── Ingestion polling ──
   const [ingestingTapes, setIngestingTapes] = useState([])
 
@@ -104,7 +133,16 @@ export function CassetteEngineProvider({ children }) {
     setIngestingTapes((prev) => (prev.includes(tapeName) ? prev : [...prev, tapeName]))
   }, [])
 
+  // Track completed tapes so we can refresh after the effect re-runs
+  const completedRef = useRef([])
+
   useEffect(() => {
+    // If tapes just completed (removed from ingestingTapes), refresh the sidebar
+    if (completedRef.current.length > 0) {
+      completedRef.current = []
+      refreshTapes(true)
+    }
+
     if (ingestingTapes.length === 0) return
 
     const interval = setInterval(async () => {
@@ -112,9 +150,9 @@ export function CassetteEngineProvider({ children }) {
         try {
           const result = await fetchTapeStatus(tapeName)
           if (result.status === 'ready') {
+            completedRef.current.push(tapeName)
             setIngestingTapes((prev) => prev.filter((t) => t !== tapeName))
             toast.success(`Tape "${tapeName}" is ready`)
-            refreshTapes(true)
           } else if (result.status === 'failed') {
             setIngestingTapes((prev) => prev.filter((t) => t !== tapeName))
             toast.error(`Tape "${tapeName}" failed: ${result.error || 'Unknown error'}`)
@@ -226,7 +264,7 @@ export function CassetteEngineProvider({ children }) {
     togglingIds,
     ingestingTapes,
     searchConfig,
-    actions: { toggleModule, sendMessage, refreshStatus, refreshTapes, startIngestionPolling, setSearchConfig },
+    actions: { toggleModule, deleteTape, reingestTape, sendMessage, refreshStatus, refreshTapes, startIngestionPolling, setSearchConfig },
   }
 
   return <EngineContext.Provider value={value}>{children}</EngineContext.Provider>

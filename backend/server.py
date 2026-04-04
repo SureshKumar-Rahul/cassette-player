@@ -201,6 +201,64 @@ async def upload_to_tape(tape_id: str, files: list[UploadFile]):
     }
 
 
+# ── Tape Deletion ──
+
+
+@app.delete(
+    "/api/tapes/{tape_id}",
+    responses={404: {"model": ApiError}},
+)
+async def delete_tape(tape_id: str):
+    """Delete a tape and all its indexed data from ChromaDB."""
+    deleted = engine.delete_tape(tape_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "TAPE_NOT_FOUND", "message": f"Tape '{tape_id}' not found"},
+        )
+    return {"status": "deleted", "message": f"Tape '{tape_id}' deleted", "tape_id": tape_id}
+
+
+# ── Tape Re-ingestion (Background) ──
+
+
+@app.post(
+    "/api/tapes/{tape_id}/reingest",
+    response_model=IngestionStatusResponse,
+    status_code=202,
+    responses={404: {"model": ApiError}},
+)
+async def reingest_tape(tape_id: str, files: list[UploadFile]):
+    """Delete existing tape data, upload new files, and re-ingest. Non-blocking."""
+    if not files:
+        raise HTTPException(status_code=400, detail={"code": "NO_FILES", "message": "No files provided"})
+
+    # Delete existing data first
+    engine.delete_tape(tape_id)
+
+    engine.create_ingestion_task(tape_id)
+
+    for upload in files:
+        content = await upload.read()
+        storage.save_upload(tape_id, upload.filename, content)
+
+    upload_dir = str(storage.get_tape_dir(tape_id))
+
+    async def _ingest_and_cleanup():
+        try:
+            await asyncio.to_thread(engine.ingest_files, tape_id, upload_dir)
+        finally:
+            storage.cleanup(tape_id)
+
+    asyncio.get_event_loop().create_task(_ingest_and_cleanup())
+
+    return {
+        "status": "ingesting",
+        "message": f"Re-ingesting tape '{tape_id}' with {len(files)} file(s) in background",
+        "tape_id": tape_id,
+    }
+
+
 # ── Tape Status ──
 
 

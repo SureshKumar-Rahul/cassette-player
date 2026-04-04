@@ -4,7 +4,9 @@ export default function Header({ onMenuToggle, onSettingsOpen }) {
   const { status } = useCassetteEngine()
 
   const isOnline = status?.isOnline ?? false
-  const statusLabel = isOnline ? `Model: ${status.status}` : 'Offline'
+  const statusLabel = isOnline && status?.model
+    ? `${status.provider}/${status.model}`
+    : isOnline ? 'No model configured' : 'Offline'
 
   return (
     <header className="flex justify-between items-center w-full px-4 md:px-8 py-4 bg-onyx z-10 border-b border-white/5">

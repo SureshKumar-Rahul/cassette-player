@@ -90,7 +90,6 @@ class CassetteEngine:
 
         # Tape toggle state: tape_id -> bool (True = loaded for retrieval)
         self.tape_toggle: dict[str, bool] = {}
-
         # Discover existing tapes from ChromaDB
         self._discover_tapes()
 
@@ -186,26 +185,30 @@ class CassetteEngine:
         return {
             "status": "Active" if synthesizer_ok else "Offline",
             "hardware": self.hardware,
+            "needs_setup": not synthesizer_ok,
+            "provider": self.provider if synthesizer_ok else None,
+            "model": self.model if synthesizer_ok else None,
         }
 
     def get_tapes(self) -> list[dict]:
-        """Return tape metadata by scanning ChromaDB for chunk counts."""
-        tapes: list[dict] = []
+        """Return tape metadata using tape_toggle as the source of truth, enriched with chunk counts."""
+        # Fetch chunk counts from ChromaDB for display purposes only
+        tape_counts: Counter[str] = Counter()
         try:
             client = chromadb.PersistentClient(path=str(self.cassette_dir))
             collection = client.get_collection(name=self.collection_name)
             data = collection.get(include=["metadatas"])
-            tape_counts: Counter[str] = Counter()
             if data and data.get("metadatas"):
                 for meta in data["metadatas"]:
                     if meta and "tape" in meta and meta.get("type") == "content":
                         tape_counts[meta["tape"]] += 1
         except Exception:
-            tape_counts = Counter()
+            pass
 
-        for tape_id, count in sorted(tape_counts.items()):
-            if tape_id not in self.tape_toggle:
-                self.tape_toggle[tape_id] = True
+        # tape_toggle is the authoritative list — only return what's in it
+        tapes: list[dict] = []
+        for tape_id in sorted(self.tape_toggle):
+            count = tape_counts.get(tape_id, 0)
             tapes.append({
                 "id": tape_id,
                 "name": tape_id.replace("_", " ").replace("-", " ").title(),
@@ -300,6 +303,38 @@ class CassetteEngine:
     def ingest_files(self, tape_name: str, file_dir: str) -> None:
         """Blocking ingestion from an upload temp dir — meant to be called via asyncio.to_thread."""
         self.ingest_directory(tape_name, file_dir)
+
+    def delete_tape(self, tape_name: str) -> bool:
+        """Delete all data for a tape from ChromaDB and remove it from the toggle state."""
+        if tape_name not in self.tape_toggle:
+            return False
+
+        try:
+            client = chromadb.PersistentClient(path=str(self.cassette_dir))
+
+            # Purge from all three collections
+            for col_name in [self.collection_name,
+                             f"{self.collection_name}_parents",
+                             f"{self.collection_name}_files"]:
+                try:
+                    col = client.get_collection(name=col_name)
+                    col.delete(where={"tape": tape_name})
+                except Exception:
+                    pass
+
+            self.tape_toggle.pop(tape_name, None)
+            self._init_player()
+            logger.info(f"Tape '{tape_name}' deleted successfully.")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to delete tape '{tape_name}': {e}")
+            raise
+
+    def reingest_tape(self, tape_name: str, data_dir: str) -> None:
+        """Delete existing tape data then re-ingest from the given directory."""
+        self.delete_tape(tape_name)
+        self.create_ingestion_task(tape_name)
+        self.ingest_directory(tape_name, data_dir)
 
     # ── Evaluation (called from background thread) ──
 

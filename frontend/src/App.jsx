@@ -15,8 +15,8 @@ function AppShell() {
 
   const { status, actions } = useCassetteEngine()
 
-  // Onboarding: auto-open settings if backend reports Offline (no provider configured)
-  const needsOnboarding = status?.isOnline && status?.status === 'Offline'
+  // Onboarding: auto-open settings if no LLM provider is configured
+  const needsOnboarding = status?.needsSetup === true
 
   useEffect(() => {
     if (needsOnboarding) {
