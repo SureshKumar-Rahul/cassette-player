@@ -149,6 +149,8 @@ export function CassetteEngineProvider({ children }) {
 
     if (ingestingTapes.length === 0) return
 
+    let cancelled = false
+
     const poll = async () => {
       for (const tapeName of ingestingTapes) {
         try {
@@ -169,10 +171,15 @@ export function CassetteEngineProvider({ children }) {
       }
       // Exponential backoff: 2s -> 3s -> 4.5s -> ... -> max 15s
       pollIntervalRef.current = Math.min(pollIntervalRef.current * 1.5, 15000)
+      if (!cancelled) scheduleNext()
     }
 
-    const interval = setInterval(poll, pollIntervalRef.current)
-    return () => clearInterval(interval)
+    const scheduleNext = () => {
+      timeoutId = setTimeout(poll, pollIntervalRef.current)
+    }
+
+    let timeoutId = setTimeout(poll, pollIntervalRef.current)
+    return () => { cancelled = true; clearTimeout(timeoutId) }
   }, [ingestingTapes, toast, refreshTapes])
 
   // ── Chat ──
