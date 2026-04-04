@@ -44,6 +44,20 @@ cd backend && uv run cassette
 2. Click **Create Tape** in the sidebar to upload `.txt`, `.pdf`, `.md` files.
 3. Start chatting. Toggle **Omni-Search** to query across all tapes at once.
 
+## Features
+
+- **Multi-Provider LLM Support** — Ollama, OpenAI, Anthropic, Groq, and Gemini, switchable at runtime
+- **Drag-and-Drop Upload** — create tapes by uploading `.txt`, `.pdf`, `.md` files directly from the browser
+- **Omni-Search** — federated retrieval across all tapes simultaneously
+- **HyDE** — hypothetical document embeddings for smarter semantic retrieval
+- **Neural Re-Ranking** — cross-encoder re-ranking via sentence-transformers (toggleable)
+- **Hierarchical RAG** — document and tape-level summaries for broad queries, child chunks for precise ones
+- **True Sync** — MD5-based change detection with automatic pruning and dead letter queue
+- **RAGAS Evaluation** — web-triggered scientific scoring (faithfulness, relevancy, precision)
+- **Inline Citations** — every answer cites source file and page number
+- **Markdown Rendering** — GitHub-flavored markdown with syntax-highlighted code blocks
+- **100% Offline by Default** — all data stays local with Ollama; cloud providers are opt-in
+
 ## Architecture
 
 | Engine | Role |
