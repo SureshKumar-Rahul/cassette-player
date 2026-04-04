@@ -89,7 +89,8 @@ class CassettePlayer:
 
         docs = []
         metas = []
-        
+        summary_results = {}
+
         is_broad = (intent == "SUMMARY")
         
         # HIERARCHICAL RAG: Try to fetch pre-computed summaries first for broad queries

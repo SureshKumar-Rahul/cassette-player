@@ -27,6 +27,8 @@ function uid() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+const MAX_CHAT_MESSAGES = 200
+
 // ─── Provider ───
 
 const DEFAULT_SEARCH_CONFIG = {
@@ -135,17 +137,19 @@ export function CassetteEngineProvider({ children }) {
 
   // Track completed tapes so we can refresh after the effect re-runs
   const completedRef = useRef([])
+  const pollIntervalRef = useRef(2000)
 
   useEffect(() => {
     // If tapes just completed (removed from ingestingTapes), refresh the sidebar
     if (completedRef.current.length > 0) {
       completedRef.current = []
+      pollIntervalRef.current = 2000 // reset backoff
       refreshTapes(true)
     }
 
     if (ingestingTapes.length === 0) return
 
-    const interval = setInterval(async () => {
+    const poll = async () => {
       for (const tapeName of ingestingTapes) {
         try {
           const result = await fetchTapeStatus(tapeName)
@@ -153,16 +157,21 @@ export function CassetteEngineProvider({ children }) {
             completedRef.current.push(tapeName)
             setIngestingTapes((prev) => prev.filter((t) => t !== tapeName))
             toast.success(`Tape "${tapeName}" is ready`)
+            return
           } else if (result.status === 'failed') {
             setIngestingTapes((prev) => prev.filter((t) => t !== tapeName))
             toast.error(`Tape "${tapeName}" failed: ${result.error || 'Unknown error'}`)
+            return
           }
         } catch {
           // Status endpoint not available yet — keep polling
         }
       }
-    }, 2000)
+      // Exponential backoff: 2s -> 3s -> 4.5s -> ... -> max 15s
+      pollIntervalRef.current = Math.min(pollIntervalRef.current * 1.5, 15000)
+    }
 
+    const interval = setInterval(poll, pollIntervalRef.current)
     return () => clearInterval(interval)
   }, [ingestingTapes, toast, refreshTapes])
 
@@ -192,7 +201,7 @@ export function CassetteEngineProvider({ children }) {
         content: text,
         timestamp: timestamp(),
       }
-      setChat((prev) => [...prev, userMsg])
+      setChat((prev) => [...prev.slice(-MAX_CHAT_MESSAGES + 1), userMsg])
       setIsInferring(true)
 
       abortRef.current = new AbortController()
@@ -220,7 +229,7 @@ export function CassetteEngineProvider({ children }) {
           timestamp: response.timestamp,
           sourceTapes: response.sourceTapes,
         }
-        setChat((prev) => [...prev, aiMsg])
+        setChat((prev) => [...prev.slice(-MAX_CHAT_MESSAGES + 1), aiMsg])
       } catch (err) {
         if (err?.name !== 'CanceledError') {
           toast.error('Inference failed — check model status')

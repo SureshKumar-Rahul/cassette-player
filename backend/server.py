@@ -15,8 +15,12 @@ warnings.filterwarnings("ignore", category=UserWarning, module="multiprocessing.
 from preflight import perform_cleanup
 perform_cleanup()
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 
 from cassette_core import CassetteEngine
 from database import engine as db_engine, init_db
@@ -91,7 +95,14 @@ async def _shutdown(sig: signal.Signals, loop: asyncio.AbstractEventLoop):
     loop.stop()
 
 
+limiter = Limiter(key_func=get_remote_address)
+
 app = FastAPI(title="Cassette AI", version="0.3.0", lifespan=lifespan)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, lambda req, exc: JSONResponse(
+    status_code=429,
+    content={"code": "RATE_LIMITED", "message": "Too many requests. Please slow down."},
+))
 
 _default_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
 _cors_origins = os.environ.get("CORS_ORIGINS", "").split(",") if os.environ.get("CORS_ORIGINS") else _default_origins
@@ -179,7 +190,8 @@ MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB per file
     response_model=IngestionStatusResponse,
     status_code=202,
 )
-async def upload_to_tape(tape_id: str, files: list[UploadFile]):
+@limiter.limit("5/minute")
+async def upload_to_tape(request: Request, tape_id: str, files: list[UploadFile]):
     """Upload files and ingest them into a tape. Non-blocking."""
     if not files:
         raise HTTPException(status_code=400, detail={"code": "NO_FILES", "message": "No files provided"})
@@ -351,20 +363,21 @@ async def switch_provider(request: ProviderSwitchRequest):
 
 
 @app.post("/api/ask", response_model=AskResponse)
-async def ask(request: AskRequest):
+@limiter.limit("10/minute")
+async def ask(request: Request, body: AskRequest):
     history = None
-    if request.chat_history:
-        history = [{"role": e.role, "content": e.content} for e in request.chat_history]
+    if body.chat_history:
+        history = [{"role": e.role, "content": e.content} for e in body.chat_history]
 
     result = await asyncio.to_thread(
         engine.generate_response,
-        query=request.query,
-        tape_ids=request.tape_ids,
+        query=body.query,
+        tape_ids=body.tape_ids,
         chat_history=history,
-        omni_mode=request.omni_mode,
-        top_k=request.top_k,
-        use_hyde=request.use_hyde,
-        use_reranker=request.use_reranker,
-        max_tokens=request.max_tokens,
+        omni_mode=body.omni_mode,
+        top_k=body.top_k,
+        use_hyde=body.use_hyde,
+        use_reranker=body.use_reranker,
+        max_tokens=body.max_tokens,
     )
     return result

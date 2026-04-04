@@ -15,7 +15,7 @@ services:
       # Raw documents for directory-based ingestion
       - ./raw_data:/app/raw_data
       # Host config for API keys (read-only)
-      - ~/.config/cassette-ai:/root/.config/cassette-ai:ro
+      - ~/.config/cassette-ai:/home/appuser/.config/cassette-ai:ro
     environment:
       - DATABASE_URL=sqlite:///./cassette.db
       - OLLAMA_URL=http://host.docker.internal:11434/v1
@@ -32,7 +32,7 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "5173:80"
+      - "5173:8080"
     depends_on:
       - backend
     stop_grace_period: 15s

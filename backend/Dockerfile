@@ -22,18 +22,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
+RUN groupadd --gid 1000 appuser && useradd --uid 1000 --gid appuser --create-home appuser
+
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-COPY . .
+COPY --chown=appuser:appuser . .
 
-RUN mkdir -p data/uploads cassettes .cache/huggingface
+RUN mkdir -p data/uploads cassettes .cache/huggingface && chown -R appuser:appuser /app
 
 # HF model cache persisted via volume mount
 ENV TRANSFORMERS_CACHE=/app/.cache/huggingface
 ENV HF_HOME=/app/.cache/huggingface
 ENV PYTHONUNBUFFERED=1
 
+USER appuser
 EXPOSE 8000
 
 ENTRYPOINT ["/usr/bin/tini", "--"]

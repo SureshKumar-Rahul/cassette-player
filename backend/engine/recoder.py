@@ -179,9 +179,11 @@ class CassetteRecorder:
                 logger.info(f"No Dead Letter Queue found at {dlq_path}. Nothing to retry.")
                 return
             try:
-                with open(dlq_path, 'r', encoding='utf-8') as f:
-                    failed_entries = json.load(f)
-                    retry_targets = {entry["file"] for entry in failed_entries}
+                from filelock import FileLock
+                with FileLock(str(dlq_path) + ".lock"):
+                    with open(dlq_path, 'r', encoding='utf-8') as f:
+                        failed_entries = json.load(f)
+                        retry_targets = {entry["file"] for entry in failed_entries}
             except Exception as e:
                 logger.error(f"Could not read DLQ file: {e}")
                 return
@@ -357,9 +359,11 @@ class CassetteRecorder:
                         logger.info("✔ Master Tape Summary generated and stored successfully.")
             
             if failed_files:
+                from filelock import FileLock
                 dlq_path = storage_dir / f"{tape_name}_ingestion_errors.json"
-                with open(dlq_path, 'w', encoding='utf-8') as f:
-                    json.dump(failed_files, f, indent=4)
+                with FileLock(str(dlq_path) + ".lock"):
+                    with open(dlq_path, 'w', encoding='utf-8') as f:
+                        json.dump(failed_files, f, indent=4)
                 logger.warning(f"⚠️ {len(failed_files)} documents failed to parse. See DLQ report at: {dlq_path}")
 
         if files_processed == 0 and pruned_files == 0 and not failed_files:
