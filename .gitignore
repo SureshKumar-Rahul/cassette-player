@@ -29,3 +29,11 @@ cassette_ai_session.md
 ARCHITECTURE_JOURNEY.md
 GEMINI.md
 scripts/
+
+# Editor configs
+.vscode/
+
+# Private internal docs
+ISSUES.md
+TODO_V3.md
+docs/superpowers/
