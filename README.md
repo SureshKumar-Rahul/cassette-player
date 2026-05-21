@@ -1,102 +1,112 @@
-# 📼 Cassette AI: The Cassette-Player (V3 Web UI)
+# Cassette AI
 
-A fast, modular, local RAG system with hot-swappable "tapes" of knowledge. Powered by ChromaDB, a universal LLM router (Ollama, OpenAI, Anthropic, Groq, Gemini), and a React + FastAPI web interface.
+A local RAG system with a web UI. You load documents into "tapes" (knowledge bases) and query them with an LLM. Defaults to fully offline through Ollama. Cloud providers (OpenAI, Anthropic, Groq, Gemini) are opt-in and hot-swappable at runtime.
 
-## Quick Start
+![Cassette AI chat interface](docs/screenshots/chat.png)
 
-### Docker (Recommended)
+## Stack
+
+- Frontend: React 19, Vite, Tailwind CSS 4
+- Backend: Python 3.11, FastAPI, Uvicorn
+- Vectors: ChromaDB (embedded, persistent)
+- Metadata: SQLite via SQLModel
+- Embeddings: Sentence-Transformers
+- Re-ranking: Cross-Encoder
+- Doc parsing: PyMuPDF4LLM, LangChain splitters
+- Evaluation: RAGAS
+- Infra: Docker Compose, Nginx
+- Packaging: `uv` (backend), npm (frontend)
+
+## What's interesting about it
+
+- Hierarchical chunking with parent and child chunks plus document and tape-level summaries. The retrieval layer routes broad questions to summaries and precise questions to child chunks.
+- HyDE for retrieval. The model writes a hypothetical answer first, then we embed that instead of the raw query.
+- Cross-encoder re-ranking on top of ANN search.
+- Omni-Search runs federated retrieval across every loaded tape at once.
+- MD5-based incremental sync. Re-ingestion only touches files that actually changed, with a dead-letter queue for chunks that fail.
+- RAGAS scoring built into the UI: faithfulness, answer relevancy, context precision. Results are stored in SQLite.
+- Providers are hot-swappable. You can switch from Ollama to Gemini mid-session without restarting.
+
+## Architecture
+
+Four engines orchestrated by `CassetteEngine`:
+
+- `CassetteRecorder` parses PDFs and text, runs parent/child chunking and summary generation, then embeds and writes to ChromaDB. Concurrent via `ProcessPoolExecutor`.
+- `CassettePlayer` handles retrieval: ANN search, optional HyDE, cross-encoder re-ranking, intent classification.
+- `CassetteSynthesizer` does query rewriting, provider routing, context assembly, and citation insertion.
+- `CassetteEvaluator` runs RAGAS and persists results to SQLite.
+
+![Tape sidebar and upload flow](docs/screenshots/tapes.png)
+
+## Quick start
+
+Docker:
 
 ```bash
 docker compose up --build
 ```
 
-Open **http://localhost:5173**. Requires Docker and Ollama running on the host.
+Open http://localhost:5173. Docker and Ollama need to be running on the host.
 
-### Local Development
+Local dev:
 
 ```bash
-# Backend
 cd backend && uv sync
-
-# Frontend
 cd frontend && npm install
-
-# Run both (recommended)
 make dev
 ```
 
-`make dev` starts both servers, waits for the health check, auto-configures the provider, and ingests documents from `raw_data/` if present. Ctrl-C shuts everything down.
+`make dev` starts both servers, waits on the backend health check, configures the provider, and ingests anything found in `raw_data/`. Ctrl-C tears it down.
+
+Override the defaults:
 
 ```bash
-# Override defaults
 make dev PROVIDER=gemini MODEL=gemini-2.5-flash TAPE=research DATA_DIR=/path/to/docs
 ```
 
-### CLI Only
+CLI only:
 
 ```bash
 cd backend && uv run cassette
 ```
 
-## First Boot (Web UI)
+## First boot
 
-1. Settings modal auto-opens — select a provider and model.
-2. Click **Create Tape** in the sidebar to upload `.txt`, `.pdf`, `.md` files.
-3. Start chatting. Toggle **Omni-Search** to query across all tapes at once.
+1. The settings modal opens automatically. Pick a provider and model.
+2. Click Create Tape in the sidebar and upload `.txt`, `.pdf`, or `.md` files.
+3. Start chatting. Toggle Omni-Search to query across every tape at once.
 
-## Features
-
-- **Multi-Provider LLM Support** — Ollama, OpenAI, Anthropic, Groq, and Gemini, switchable at runtime
-- **Drag-and-Drop Upload** — create tapes by uploading `.txt`, `.pdf`, `.md` files directly from the browser
-- **Omni-Search** — federated retrieval across all tapes simultaneously
-- **HyDE** — hypothetical document embeddings for smarter semantic retrieval
-- **Neural Re-Ranking** — cross-encoder re-ranking via sentence-transformers (toggleable)
-- **Hierarchical RAG** — document and tape-level summaries for broad queries, child chunks for precise ones
-- **True Sync** — MD5-based change detection with automatic pruning and dead letter queue
-- **RAGAS Evaluation** — web-triggered scientific scoring (faithfulness, relevancy, precision)
-- **Inline Citations** — every answer cites source file and page number
-- **Markdown Rendering** — GitHub-flavored markdown with syntax-highlighted code blocks
-- **100% Offline by Default** — all data stays local with Ollama; cloud providers are opt-in
-
-## Architecture
-
-| Engine | Role |
-|--------|------|
-| **CassetteRecorder** | Ingestion — parallel parsing, parent/child chunking, hierarchical summaries, MD5-based sync |
-| **CassettePlayer** | Retrieval — ANN search, cross-encoder re-ranking, HyDE, omni-search, intent classification |
-| **CassetteSynthesizer** | Generation — multi-provider LLM routing, inline citations, query rewriting, dynamic context windows |
-| **CassetteEngine** | Orchestrator — FastAPI server, background ingestion, runtime provider switching, graceful shutdown |
-| **CassetteEvaluator** | Testing — RAGAS scoring (faithfulness, relevancy, precision), web-triggered, stored in SQLite |
+![Provider settings modal](docs/screenshots/settings.png)
 
 ## API
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/status` | System status and hardware info |
-| `GET` | `/api/tapes` | List all tapes |
-| `POST` | `/api/tapes/{id}/upload` | Upload files to a tape (202) |
-| `POST` | `/api/tapes/{id}/toggle` | Toggle tape on/off |
-| `GET` | `/api/tapes/{id}/status` | Poll ingestion status |
-| `POST` | `/api/tapes/{id}/evaluate` | Trigger RAGAS evaluation (202) |
-| `GET` | `/api/tapes/{id}/evaluation` | Fetch evaluation scores |
-| `GET` | `/api/providers` | List providers and models |
-| `POST` | `/api/providers` | Switch provider/model |
-| `POST` | `/api/ask` | Query the RAG pipeline |
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| GET    | `/api/status` | System health and hardware info |
+| GET    | `/api/tapes` | List tapes |
+| POST   | `/api/tapes/{id}/upload` | Upload files to a tape (returns 202) |
+| POST   | `/api/tapes/{id}/toggle` | Enable or disable a tape |
+| GET    | `/api/tapes/{id}/status` | Poll ingestion status |
+| POST   | `/api/tapes/{id}/evaluate` | Run RAGAS evaluation (returns 202) |
+| GET    | `/api/tapes/{id}/evaluation` | Fetch scores |
+| GET    | `/api/providers` | List providers and models |
+| POST   | `/api/providers` | Switch provider or model |
+| POST   | `/api/ask` | Query the RAG pipeline |
 
-Swagger docs at **http://localhost:8000/docs**.
+Swagger UI at http://localhost:8000/docs.
+
+![RAGAS evaluation results](docs/screenshots/evaluation.png)
 
 ## Configuration
 
-API keys are resolved in order: environment variables → project `.env` → `~/.config/cassette-ai/config`.
+API keys resolve in this order: environment variables, then project `.env`, then `~/.config/cassette-ai/config`. With Ollama selected, nothing leaves the machine.
 
-Defaults to **100% offline** using local Ollama. No data leaves your machine unless you select a cloud provider.
+## Make targets
 
-## Make Targets
-
-| Target | Description |
-|--------|-------------|
+| Target | What it does |
+|--------|--------------|
 | `make dev` | Start everything with auto-setup |
-| `make init` | Re-run provider + tape setup |
-| `make stop` | Kill processes on ports 8000/5173 |
-| `make clean` | Stop + remove cache artifacts |
-| `make clean-sys` | Kill all uvicorn/vite + purge semaphores |
+| `make init` | Re-run provider and tape setup |
+| `make stop` | Kill processes on ports 8000 and 5173 |
+| `make clean` | Stop and remove cache artifacts |
+| `make clean-sys` | Kill all uvicorn and vite processes, purge semaphores |

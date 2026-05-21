@@ -189,7 +189,7 @@ export function CassetteEngineProvider({ children }) {
       id: 'welcome',
       role: 'assistant',
       content:
-        "Welcome back to the Studio. All neural buffers have been purged. I'm ready to synthesize new audio modules or process your existing archive. What's the directive for today?",
+        "Ready. Pick a tape from the sidebar, or just ask a question. Omni-Search queries everything that's loaded.",
       timestamp: '14:20:01',
       sourceTapes: [],
     },
